@@ -1,5 +1,47 @@
 # @ludovicm67/media-tools
 
+## 1.1.0
+
+### Minor Changes
+
+- 8e062de: Add `createFixer()`, a stateful fixer to push the raw chunks of a recording in order and get, for each of them, a file playable on its own (it uses `mp4.createFixer()` for MP4, so that MP4 outputs contain no incomplete box), and `detectMediaType()`, to detect the media type from the first bytes of a file.
+
+  `fix()` now detects the media type from the previous chunk when the `mediaType` option is not set (it used to throw), and accepts any `Uint8Array`.
+
+- de4d9b5: Add `recover(chunk, { mediaType?, hints?, header?, debug? })`, to make a chunk playable without the first chunk of the recording (it uses the `recover` function of each format), and `sniffMediaType(data)`, to detect the media type of data without a header (Ogg pages, WebM Clusters or blocks, MP4 `moof` boxes…). `detectMediaType(data, { headerless: true })` uses it when there is no header.
+- 3708d41: Add `merge(chunks, { mediaType?, debug?, onWarning? })`, to turn the raw chunks or the fixed outputs (of `createFixer` / `fix`) of a recording into one complete file, for MP4, WebM and Ogg.
+
+  Add a `@ludovicm67/media-tools/stream` entry point with WHATWG streams helpers: `createFixerStream(options?)`, a `TransformStream` that makes each raw chunk playable on its own (with an `objectMode` option to get `{ data, index, mediaType }` objects), and `recorderToStream(recorder)`, to get the raw chunks of a `MediaRecorder` as a `ReadableStream`. The package now has an `exports` map (deep imports keep working).
+
+  The typings of the main entry point no longer need the DOM library or `@types/node`.
+
+### Patch Changes
+
+- 059bddf: Leaner published packages: stop shipping the TypeScript build cache (`tsconfig.tsbuildinfo`) and declaration maps that pointed to unpublished sources, and mark packages as side-effect free for bundlers. `@ludovicm67/media-tools` no longer depends on the unused `buffer` package directly.
+- Updated dependencies [33153bb]
+- Updated dependencies [29895ba]
+- Updated dependencies [059bddf]
+- Updated dependencies [c7c77cf]
+- Updated dependencies [8433799]
+- Updated dependencies [a443bbb]
+- Updated dependencies [00e4e0d]
+- Updated dependencies [dae1132]
+- Updated dependencies [ab3cfd5]
+- Updated dependencies [92b16f2]
+- Updated dependencies [466d82d]
+- Updated dependencies [b76b828]
+- Updated dependencies [93efdb8]
+- Updated dependencies [8433799]
+- Updated dependencies [f39baa9]
+- Updated dependencies [a595f82]
+- Updated dependencies [5fdf070]
+- Updated dependencies [4dc7468]
+- Updated dependencies [169c3e1]
+  - @ludovicm67/media-tools-utils@1.1.0
+  - @ludovicm67/mp4-tools@1.1.0
+  - @ludovicm67/ogg-tools@1.1.0
+  - @ludovicm67/webm-tools@1.1.0
+
 ## 1.0.0
 
 ### Major Changes
