@@ -118,6 +118,8 @@ This essential metadata is stored in the first chunk, so we need to replicate it
 The challenge here is that we can't simply extract the header bytes and append them to all other chunks, as each chunk is not an independent "block".
 They are interconnected, which can confuse the audio player.
 
+The demo uses `createFixer()` from `@ludovicm67/media-tools`: each raw chunk emitted by the `MediaRecorder` is pushed to the fixer, which returns a file playable on its own (or nothing, when a chunk only contains headers).
+
 ### WebM
 
 WebM is supported on Firefox and Chrome-based browsers.
@@ -129,6 +131,8 @@ Matroska employs the EBML (Extensible Binary Meta Language) format, which is a b
 To address the issue, we must parse the EBML format to identify the specific elements that need to be transferred from the first chunk to the subsequent ones.
 These elements include the header, which contains essential metadata such as the codec, sampling frequency, and track type.
 Additionally, we need to transfer the last block of the first chunk, even if it's incomplete, as we will get the end of the block in the next chunk.
+This really happens with Chromium: each chunk ends with the first byte of the next block, and the rest of that block is at the beginning of the next chunk.
+The timestamps of the Clusters are also rewritten, so that each fixed chunk starts at 0.
 
 The proposed solution is to concatenate the header and the last block of the first chunk with the next chunk.
 This operation ensures that the structural integrity of the audio file is maintained, making it playable without causing confusion for the audio player.
@@ -140,6 +144,8 @@ Ogg is supported on Firefox.
 An Ogg file is a sequence of pages.
 With Opus, the first two pages are the `OpusHead` and `OpusTags` headers, and the next ones contain the audio data.
 The library copies the header pages of the first chunk at the beginning of the next chunks, as well as an incomplete page at the end of the previous chunk.
+It also renumbers the pages and rebases the granule positions, so that players report the right duration.
+Firefox cuts its chunks on page boundaries.
 
 ### MP4
 
@@ -162,4 +168,5 @@ You can see the `moof` and `mdat` boxes are repeated, and each `moof` box contai
 
 The library is able to fix the next chunk by copying the `ftyp` and `moov` boxes from the first chunk to the next chunk.
 
-It is also able to fix the `moof` and `mdat` boxes in case they are cut in the middle, but our tests showed that Safari is not cutting them in the middle, so this should not be needed.
+It is also able to fix the `moof` and `mdat` boxes in case they are cut in the middle (the fixer keeps the incomplete end of a chunk until the next one), but browsers (Safari/WebKit and Chromium) cut their chunks on box boundaries.
+Chromium's first MP4 chunk only contains the `ftyp` and `moov` boxes: the fixer returns nothing for it, and uses it for the next chunks.
