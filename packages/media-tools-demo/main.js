@@ -1,13 +1,6 @@
 // @ts-check
 import { monotonicFactory } from "ulid";
-import {
-  MediaTypes,
-  fix as mediaToolsChunkFix,
-  mp4,
-  ogg,
-  utils,
-  webm,
-} from "@ludovicm67/media-tools";
+import { MediaTypes, createFixer, mp4, ogg, utils, webm } from "@ludovicm67/media-tools";
 
 /**
  * @typedef {import("@ludovicm67/media-tools").Buffer} Buffer
@@ -16,7 +9,7 @@ import {
  * @typedef {object} Format
  * @property {string} id Identifier, as used in the `format` query parameter.
  * @property {string} label Human-readable name.
- * @property {MediaTypeValue} mediaType Media type to pass to `fix()`.
+ * @property {MediaTypeValue} mediaType Media type to pass to `createFixer()`.
  * @property {string} extension File extension.
  * @property {string[]} mimeTypes MIME types to try, by order of preference.
  *
@@ -30,10 +23,9 @@ import {
  * @property {ReturnType<typeof setInterval> | null} requestDataInterval
  * @property {number | null} animationFrame
  * @property {Blob[]} pendingChunks Chunks received but not processed yet.
- * @property {Buffer | null} previousChunk Last (fixed) chunk.
+ * @property {import("@ludovicm67/media-tools").MediaFixer} fixer Makes each chunk playable on its own.
  * @property {Promise<void>} sendQueue Serializes the processing of the chunks.
  * @property {Promise<void>} stopped Resolves on the recorder `stop` event.
- * @property {boolean} hasMedia Whether a chunk with audio data was received.
  * @property {number} chunksSent Number of uploaded (fixed) chunks.
  * @property {number} rawChunksSent Number of uploaded raw (debug) chunks.
  */
@@ -307,8 +299,8 @@ const upload = async (endpoint, blob, extension) => {
 };
 
 /**
- * Process the pending chunks of the session: fix them using the previous
- * chunk, and upload both the fixed and the raw (debug) versions.
+ * Process the pending chunks of the session: make them playable on their own
+ * with the session fixer, and upload both the fixed and the raw (debug) versions.
  * Calls are serialized through `session.sendQueue`.
  *
  * @param {RecordingSession} s
@@ -324,30 +316,22 @@ const sendPendingChunks = async (s) => {
   const rawBlob = new Blob(chunks, { type: s.mimeType });
   const rawBuffer = await utils.blobToArrayBuffer(rawBlob);
 
-  const fixedChunk = s.previousChunk
-    ? mediaToolsChunkFix(s.previousChunk, rawBuffer, {
-        mediaType: s.format.mediaType,
-        debug,
-      })
-    : rawBuffer;
-  s.previousChunk = fixedChunk;
+  const fixedChunk = s.fixer.push(rawBuffer);
 
   // Some browsers (e.g. Chromium for MP4) first emit a chunk with only the
-  // headers: it is not uploaded (nothing to play), but is still used to fix
-  // the next chunk.
-  if (!s.hasMedia) {
-    s.hasMedia = containsAudio(s.format.mediaType, fixedChunk);
-  }
+  // headers: the fixer keeps them to fix the next chunks, but there is
+  // nothing to play, so nothing is uploaded.
+  const hasMedia = fixedChunk.length > 0 && containsAudio(s.format.mediaType, fixedChunk);
 
   const fixedBlob = new Blob([/** @type {BlobPart} */ (fixedChunk)], { type: s.mimeType });
   const [response] = await Promise.all([
-    s.hasMedia ? upload(s.apiCall, fixedBlob, s.format.extension) : null,
+    hasMedia ? upload(s.apiCall, fixedBlob, s.format.extension) : null,
     upload("debug", rawBlob, s.format.extension),
   ]);
 
   s.rawChunksSent += 1;
   root.dataset.rawChunksSent = String(s.rawChunksSent);
-  if (!s.hasMedia) {
+  if (!hasMedia) {
     return;
   }
   s.chunksSent += 1;
@@ -461,12 +445,11 @@ const handleStartBtnClick = async () => {
       requestDataInterval: null,
       animationFrame: null,
       pendingChunks: [],
-      previousChunk: null,
+      fixer: createFixer({ mediaType: format.mediaType, debug }),
       sendQueue: Promise.resolve(),
       stopped: new Promise((resolve) => {
         recorder.addEventListener("stop", () => resolve(), { once: true });
       }),
-      hasMedia: false,
       chunksSent: 0,
       rawChunksSent: 0,
     };
