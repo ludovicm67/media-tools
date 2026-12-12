@@ -44,8 +44,7 @@
     "typecheck": "tsc --noEmit && tsc -p test"
   },
   "dependencies": {
-    "@ludovicm67/media-tools-utils": "workspace:^",
-    "commander": "^15.1.0"
+    "@ludovicm67/media-tools-utils": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

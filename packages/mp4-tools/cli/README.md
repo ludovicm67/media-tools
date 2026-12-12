@@ -31,17 +31,22 @@ Usage: mp4-tools [options] [command]
 A set of tools for working with MP4 files
 
 Options:
+  -V, --version                                                   output the version number
   -h, --help                                                      display help for command
 
 Commands:
   fix [options] <previous chunk> <broken chunk>                   Fix a MP4 file using the previous chunk
   merge [options] <first chunk> <second chunk> [other chunks...]  Merge MP4 chunks of a single recording together (raw chunks and/or fixed chunks, in order). The first chunk should be a sane chunk.
+  display [options] <file name>                                   Display the boxes of a MP4 file
   help [command]                                                  display help for command
 ```
 
 Replace `mp4-tools` with `node dist/cli/index.js` in the `Usage` section to know how to run the commands.
 
 In case of error, the error message is printed on stderr and the exit code is 1.
+
+All commands accept `--debug` to show debug information.
+Use `-V` (or `--version`) to show the version of the CLI.
 
 ## Fixing the chunks
 
@@ -91,3 +96,52 @@ The chunks must belong to the same recording and be given in order. They can be:
 The output contains the `ftyp` and `moov` boxes of the first chunk followed by every fragment exactly once:
 the repeated `ftyp`/`moov` boxes of the fixed chunks are dropped, and so is an incomplete fragment at the end.
 Chunks from another recording (with different `ftyp`/`moov` boxes) are rejected.
+
+## Displaying the boxes of a file
+
+```
+Usage: mp4-tools display [options] <file name>
+
+Display the boxes of a MP4 file
+
+Arguments:
+  file name   path to the MP4 file
+
+Options:
+  --json      output machine-readable JSON
+  --debug     show debug information
+  -h, --help  display help for command
+```
+
+It prints the box tree of the file: for each box, its type, offset, size and header size, and the key fields of some boxes
+(`ftyp`, `mvhd`, `tkhd`, `mdhd`, `hdlr`, `mfhd`, `tfhd`, `tfdt`, and the sample count of `trun`).
+The trailing incomplete box (that needs the next chunk), the rest box written by `fix`, and malformed data are flagged:
+
+```
+$ mp4-tools display chunk.mp4
+ftyp [offset 0, size 32, header 8] majorBrand=iso5 minorVersion=1 compatibleBrands=isom,iso5,hlsf,cmfc
+moov [offset 32, size 620, header 8]
+  mvhd [offset 40, size 108, header 8] version=0 timescale=600 duration=0
+  trak [offset 148, size 464, header 8]
+    tkhd [offset 156, size 92, header 8] version=0 flags=0x000001 trackId=1 duration=0
+    …
+moof [offset 652, size 136, header 8]
+  mfhd [offset 660, size 16, header 8] sequenceNumber=1
+  traf [offset 676, size 112, header 8]
+    tfhd [offset 684, size 24, header 8] flags=0x020018 trackId=1
+    tfdt [offset 708, size 20, header 8] version=1 baseMediaDecodeTime=2112
+    trun [offset 728, size 60, header 8] flags=0x000301 sampleCount=5
+mdat [offset 788, size 805, header 8] (incomplete: 212 of 805 bytes available)
+```
+
+With `--json`, a JSON object is printed instead (debug information, if any, goes to stderr):
+
+- `size`: the size of the file;
+- `boxes`: the complete top-level boxes, each with `type`, `offset`, `size`, `headerSize`, and if relevant
+  `userType` (`uuid` boxes), `extendsToEnd` (size field of 0), `restBox` (rest box written by `fix`),
+  `fields` (key fields; 64-bit values that are not safe integers are strings), `children` (container boxes)
+  and `error` (malformed or truncated child box);
+- `incomplete`: the trailing incomplete box (`offset`, `length` of the available bytes, and `type`, `size` and `headerSize` if its header is complete), or `null`;
+- `invalid`: the trailing bytes starting with a malformed box header (`offset`, `length`, `error`), or `null`.
+
+The command fails if the file contains no box at all.

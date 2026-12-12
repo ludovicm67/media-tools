@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer";
-import { readFile, writeFile } from "node:fs/promises";
+import { readInputs, type CommandOptions } from "@ludovicm67/media-tools-utils/dist/cli.js";
 import { decode } from "../lib/decoder.js";
 import { displayDecodedElements } from "../lib/tools.js";
 
@@ -7,32 +7,13 @@ import { displayDecodedElements } from "../lib/tools.js";
  * Merge WebM chunks together.
  * The first chunk should be a sane chunk.
  *
- * @param firstChunkPath Path to the first chunk of the file.
- * @param secondChunkPath Path to the second chunk of the file.
- * @param otherChunksPaths Other chunks to merge together.
+ * @param paths Paths of the chunks to merge, in order.
  * @param options Options from the CLI.
+ * @returns The merged file.
  */
-const merge = async (
-  firstChunkPath: string,
-  secondChunkPath: string,
-  otherChunksPaths: string[],
-  options: Record<string, unknown>,
-): Promise<void> => {
-  const debug = options.debug as boolean | undefined;
-  const outputPath = options.out as string;
-
-  if (debug) {
-    console.info("Debug mode enabled");
-    console.log(`> First chunk path: ${firstChunkPath}`);
-    console.log(`> Second chunk path: ${secondChunkPath}`);
-    console.log(`> Other chunks paths: ${otherChunksPaths}`);
-    console.log(`> Output path: ${outputPath}`);
-    console.log("");
-  }
-
-  const chunks = await Promise.all(
-    [firstChunkPath, secondChunkPath, ...otherChunksPaths].map((path) => readFile(path)),
-  );
+const merge = async (paths: string[], options: CommandOptions): Promise<Buffer> => {
+  const { debug } = options;
+  const chunks = await readInputs(paths);
 
   if (debug) {
     console.info("\nDecoded first chunk:");
@@ -46,11 +27,9 @@ const merge = async (
     console.info("\nDecoded merged chunk (if it looks great, the merge was successful):");
     displayDecodedElements(decode(newFile).decoded);
     console.log("");
-
-    console.info(`\nWriting merged chunk to file: '${outputPath}'`);
   }
 
-  await writeFile(outputPath, newFile);
+  return newFile;
 };
 
 export default merge;

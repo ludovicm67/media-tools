@@ -107,10 +107,14 @@ MP4 files are structured into several different box types, each serving a specif
 
 ## Command line tool
 
-The package provides a `mp4-tools` command line tool to fix or merge chunks:
+The package provides a `mp4-tools` command line tool to fix or merge chunks, and to display the box tree of a file
+(as text, or as JSON with `--json`):
 
 ```sh
 npx @ludovicm67/mp4-tools --help
+npx @ludovicm67/mp4-tools fix first-chunk.mp4 second-chunk.mp4 -o second-chunk-fixed.mp4
+npx @ludovicm67/mp4-tools merge chunk-1.mp4 chunk-2.mp4 chunk-3.mp4 -o recording.mp4
+npx @ludovicm67/mp4-tools display recording.mp4
 ```
 
 Have a look at the [README of the CLI](https://github.com/ludovicm67/media-tools/blob/main/packages/mp4-tools/cli/README.md) for more information.
