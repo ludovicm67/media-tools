@@ -26,7 +26,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "playwright test"
+    "test": "playwright test",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json && tsc -p e2e"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
@@ -40,6 +41,7 @@
     "@types/node": "^26.6.11",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
     "npm-run-all2": "^9.1.0",
+    "typescript": "^7.0.2",
     "vite": "^8.4.2"
   }
 }

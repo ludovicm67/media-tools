@@ -1,0 +1,17 @@
+{
+  // Type-checks the browser code (`main.js`). The Node.js code is checked by
+  // `tsconfig.node.json`, the e2e tests by `e2e/tsconfig.json`.
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": [],
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["main.js"]
+}

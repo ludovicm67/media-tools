@@ -10,6 +10,7 @@
     "format:check": "oxfmt --check .",
     "pretest": "pnpm run build",
     "test": "pnpm -r run test",
+    "typecheck": "pnpm -r run typecheck",
     "clean": "pnpm -r run clean",
     "release": "changeset publish",
     "prepare": "husky",
