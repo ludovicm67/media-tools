@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 
 import { readFile } from "node:fs/promises";
 
-import { fix, parse, parseFtypBox, parseMoofBox, parseMoovBox, scanBoxes } from "../dist/index.js";
+import {
+  createFixer,
+  fix,
+  parse,
+  parseFtypBox,
+  parseMoofBox,
+  parseMoovBox,
+  scanBoxes,
+} from "../dist/index.js";
 import {
   box,
   fragment,
@@ -194,7 +202,49 @@ describe("CLI: general", () => {
   it("requires the output path", () => {
     const result = run("fix", write(chunks[0]), write(chunks[1]));
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /required option '-o, --out <output path>' not specified/);
+    assert.match(
+      result.stderr,
+      /One of the '-o, --out <output path>' \(one chunk\) or '-d, --out-dir <directory>' \(all chunks\) options is required/,
+    );
+  });
+
+  it("fix --out-dir writes the createFixer output of each chunk of the recording", () => {
+    const inputs = chunks.map((chunk, i) => {
+      const path = join(dir, `recording-${String(i).padStart(2, "0")}.mp4`);
+      writeFileSync(path, chunk);
+      return path;
+    });
+    const outDir = join(dir, "recording-fixed");
+    const result = run("fix", ...inputs, "--out-dir", outDir);
+    assert.equal(result.status, 0, result.stderr);
+
+    const fixer = createFixer();
+    const expected = chunks.map((chunk) => fixer.push(chunk));
+    const skipped = expected.filter((output) => output.length === 0).length;
+    assert.ok(expected.length - skipped >= 2, "most chunks give a playable file");
+    assert.equal(result.stderr.match(/does not give a playable file/g)?.length ?? 0, skipped);
+    assert.equal(readdirSync(outDir).length, expected.length - skipped);
+    expected.forEach((output, i) => {
+      if (output.length === 0) return;
+      const written = readFileSync(join(outDir, `recording-${String(i).padStart(2, "0")}.mp4`));
+      assert.ok(written.equals(output), `output ${i} matches createFixer`);
+      // Each output is playable on its own: ftyp + moov + complete fragments, nothing left over
+      assert.ok(written.subarray(0, header.length).equals(header));
+      assert.equal(splitRestBox(written).rest, null);
+    });
+  });
+
+  it("fix -o refuses more than two chunks", () => {
+    const result = run(
+      "fix",
+      write(chunks[0]),
+      write(chunks[1]),
+      write(chunks[2]),
+      "-o",
+      join(dir, "x.mp4"),
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /To fix more than one chunk, use '-d, --out-dir <directory>'/);
   });
 
   it("fix --debug logs the arguments and the output path", () => {

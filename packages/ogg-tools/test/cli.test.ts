@@ -1,7 +1,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile, access } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -191,6 +191,39 @@ describe("cli: general", { timeout: 30_000 }, () => {
     assert.ok(stdout.includes(`Writing fixed chunk to file: '${out}'`));
     const [first, second] = firefoxChunks();
     assert.ok((await readFile(out)).equals(fix(first, second)));
+  });
+
+  it("fix --out-dir chains fix over all the Firefox chunks", async () => {
+    const recording = firefoxChunks();
+    const names = recording.map((_, i) => `firefox-chunk-0${i}.ogg`);
+    const outDir = join(dir, "firefox-fixed");
+    const inputs = names.map((name) => join(fixturesDir, name));
+    const { code, stderr } = await run("fix", ...inputs, "--out-dir", outDir);
+    assert.equal(code, 0, stderr);
+    assert.equal(stderr, "");
+    assert.deepEqual((await readdir(outDir)).sort(), names);
+    let prev = recording[0];
+    assert.ok((await readFile(join(outDir, names[0]))).equals(prev));
+    for (let i = 1; i < recording.length; i++) {
+      prev = fix(prev, recording[i]);
+      const written = await readFile(join(outDir, names[i]));
+      assert.ok(written.equals(prev), `output ${i} matches the library chain`);
+      // Each output is a complete stream: it starts with the headers, pages numbered from 0
+      assert.equal(parse(written).pages[0].sequenceNumber, 0);
+    }
+  });
+
+  it("fix with neither -o nor --out-dir fails", async () => {
+    const { code, stderr } = await run(
+      "fix",
+      join(fixturesDir, "firefox-chunk-00.ogg"),
+      join(fixturesDir, "firefox-chunk-01.ogg"),
+    );
+    assert.equal(code, 1);
+    assert.match(
+      stderr,
+      /One of the '-o, --out <output path>' \(one chunk\) or '-d, --out-dir <directory>' \(all chunks\) options is required/,
+    );
   });
 });
 

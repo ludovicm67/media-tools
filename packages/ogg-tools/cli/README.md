@@ -31,14 +31,14 @@ Usage: ogg-tools [options] [command]
 A set of tools for working with OGG files
 
 Options:
-  -V, --version                                                   output the version number
-  -h, --help                                                      display help for command
+  -V, --version                                                    output the version number
+  -h, --help                                                       display help for command
 
 Commands:
-  fix [options] <previous chunk> <broken chunk>                   Fix a OGG file using the previous chunk
-  merge [options] <first chunk> <second chunk> [other chunks...]  Merge consecutive OGG chunks of a single recording together. The first chunk should be the first chunk of the recording.
-  display [options] <file name>                                   Display the pages of a OGG file
-  help [command]                                                  display help for command
+  fix [options] <previous chunk> <broken chunk> [other chunks...]  Fix an OGG chunk using the previous one (-o), or all the chunks of a recording (--out-dir)
+  merge [options] <first chunk> <second chunk> [other chunks...]   Merge consecutive OGG chunks of a single recording together. The first chunk should be the first chunk of the recording.
+  display [options] <file name>                                    Display the pages of a OGG file
+  help [command]                                                   display help for command
 ```
 
 Replace `ogg-tools` with `node dist/cli/index.js` in the `Usage` section to know how to run the commands.
@@ -51,20 +51,46 @@ Use `-V` (or `--version`) to show the version of the CLI.
 ## Fixing the chunks
 
 ```
-Usage: ogg-tools fix [options] <previous chunk> <broken chunk>
+Usage: ogg-tools fix [options] <previous chunk> <broken chunk> [other chunks...]
 
-Fix a OGG file using the previous chunk
+Fix an OGG chunk using the previous one (-o), or all the chunks of a recording
+(--out-dir)
 
 Arguments:
-  previous chunk           path to the previous chunk (first chunk of the
-                           recording or previous output of fix)
-  broken chunk             path to the OGG file to fix (broken chunk)
+  previous chunk             path to the previous chunk (first chunk of the
+                             recording, or previous output of fix)
+  broken chunk               path to the OGG chunk to fix (next raw chunk of the
+                             recording)
+  other chunks               next raw chunks of the recording, in order (with
+                             --out-dir: all the chunks are fixed)
 
 Options:
-  -o, --out <output path>  path to export the fixed OGG chunk to
-  --debug                  show debug information
-  -h, --help               display help for command
+  -o, --out <output path>    path to export the fixed OGG chunk to
+  -d, --out-dir <directory>  fix all the chunks of the recording, and write one
+                             playable file per chunk in this directory (with the
+                             name of the chunk)
+  --debug                    show debug information
+  -h, --help                 display help for command
 ```
+
+To fix one chunk, give the previous chunk (the first chunk of the recording, or the previous output of `fix`), the
+next raw chunk and `-o`:
+
+```sh
+ogg-tools fix chunk-0.ogg chunk-1.ogg -o chunk-1-fixed.ogg
+ogg-tools fix chunk-1-fixed.ogg chunk-2.ogg -o chunk-2-fixed.ogg
+```
+
+To fix all the chunks of a recording at once, give them all, in order, with `-d` (or `--out-dir`): one file playable
+on its own is written per chunk in the directory, with the name of the chunk (the first chunk is copied as is, then `fix` is chained over the next ones).
+The directory is created if needed, and it can not be the directory of the chunks, so that they are not overwritten.
+
+```sh
+ogg-tools fix chunk-0.ogg chunk-1.ogg chunk-2.ogg -d fixed/
+```
+
+With a glob like `chunk-*.ogg`, the shell sorts the names alphabetically: pad the numbers (`chunk-01`, `chunk-02`…) so that
+`chunk-10` does not come before `chunk-2`.
 
 ## Merging chunks
 

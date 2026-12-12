@@ -18,9 +18,11 @@ const program = createProgram({
 });
 
 addFixCommand(program, {
-  description: "Fix a WebM file using the previous chunk",
-  previousChunk: "path to the WebM file (previous sane chunk)",
-  brokenChunk: "path to the WebM file to fix (broken chunk)",
+  description:
+    "Fix a WebM chunk using the previous one (-o), or all the chunks of a recording (--out-dir)",
+  previousChunk:
+    "path to the previous chunk (first chunk of the recording, or previous output of fix)",
+  brokenChunk: "path to the WebM chunk to fix (next raw chunk of the recording)",
   out: "path to export the fixed WebM chunk to",
   fix,
 });

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { decode, type EBMLEvent } from "../dist/index.js";
-import { loadFixture, loadRecording } from "./helpers/webm.ts";
+import { chainFix, loadFixture, loadRecording } from "./helpers/webm.ts";
 
 const cli = fileURLToPath(new URL("../dist/cli/index.js", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "webm-tools-cli-"));
@@ -142,7 +142,40 @@ describe("CLI: general", () => {
   test("requires the output path", () => {
     const result = run("fix", paths[0], paths[1]);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /required option '-o, --out <output path>' not specified/);
+    assert.match(
+      result.stderr,
+      /One of the '-o, --out <output path>' \(one chunk\) or '-d, --out-dir <directory>' \(all chunks\) options is required/,
+    );
+  });
+
+  for (const name of ["chromium-audio", "chromium-av", "firefox-audio"]) {
+    test(`fix --out-dir chains fix over the whole ${name} recording`, () => {
+      const recording = loadRecording(name).chunks;
+      const inputDir = join(dir, `${name}-chunks`);
+      const outDir = join(dir, `${name}-fixed`);
+      mkdirSync(inputDir);
+      const inputs = recording.map((chunk, i) => {
+        const path = join(inputDir, `chunk-${String(i).padStart(3, "0")}.webm`);
+        writeFileSync(path, chunk);
+        return path;
+      });
+      const result = run("fix", ...inputs, "-d", outDir);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      const expected = chainFix(recording);
+      assert.equal(readdirSync(outDir).length, recording.length);
+      expected.forEach((output, i) => {
+        const written = readFileSync(join(outDir, `chunk-${String(i).padStart(3, "0")}.webm`));
+        assert.deepEqual(written, Buffer.from(output), `output ${i} matches the library chain`);
+      });
+    });
+  }
+
+  test("fix --out-dir refuses to overwrite the input chunks", () => {
+    const result = run("fix", ...paths, "-d", dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /would be overwritten, choose another directory/);
+    assert.deepEqual(readFileSync(paths[0]), Buffer.from(chunks[0]));
   });
 
   test("merge --debug displays the decoded chunks", () => {

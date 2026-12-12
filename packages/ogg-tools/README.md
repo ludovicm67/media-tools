@@ -108,6 +108,7 @@ the pages of a file (as text, or as JSON with `--json`):
 ```sh
 npx @ludovicm67/ogg-tools --help
 npx @ludovicm67/ogg-tools fix first-chunk.ogg second-chunk.ogg -o second-chunk-fixed.ogg
+npx @ludovicm67/ogg-tools fix chunk-*.ogg --out-dir fixed/ # all the chunks, in order: one playable file each
 npx @ludovicm67/ogg-tools merge chunk-1.ogg chunk-2.ogg chunk-3.ogg -o recording.ogg
 npx @ludovicm67/ogg-tools display recording.ogg
 ```
