@@ -351,6 +351,9 @@ const isValidChain = (buf: Uint8Array, pos: number, length = CHAIN_LENGTH): bool
     if (header.id === ID.Cluster) {
       return isClusterAt(buf, pos) || buf.length - pos < 32;
     }
+    if (header.id === ID.EBML) {
+      return true; // Another recording starts
+    }
     if (header.size === null) {
       return false; // Only Clusters (and Segments) have unknown sizes here
     }
