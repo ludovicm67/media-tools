@@ -31,14 +31,14 @@ Usage: ogg-tools [options] [command]
 A set of tools for working with OGG files
 
 Options:
-  -V, --version                                                    output the version number
-  -h, --help                                                       display help for command
+  -V, --version                                                   output the version number
+  -h, --help                                                      display help for command
 
 Commands:
-  fix [options] <previous chunk> <broken chunk> [other chunks...]  Fix an OGG chunk using the previous one (-o), or all the chunks of a recording (--out-dir)
-  merge [options] <first chunk> <second chunk> [other chunks...]   Merge consecutive OGG chunks of a single recording together. The first chunk should be the first chunk of the recording.
-  display [options] <file name>                                    Display the pages of a OGG file
-  help [command]                                                   display help for command
+  fix [options] <chunks...>                                       Fix OGG chunks: a chunk alone (recovered without the first chunk of the recording), a chunk using the previous one, or all the chunks of a recording (--out-dir)
+  merge [options] <first chunk> <second chunk> [other chunks...]  Merge consecutive OGG chunks of a single recording together. The first chunk should be the first chunk of the recording.
+  display [options] <file name>                                   Display the pages of a OGG file
+  help [command]                                                  display help for command
 ```
 
 Replace `ogg-tools` with `node dist/cli/index.js` in the `Usage` section to know how to run the commands.
@@ -51,24 +51,31 @@ Use `-V` (or `--version`) to show the version of the CLI.
 ## Fixing the chunks
 
 ```
-Usage: ogg-tools fix [options] <previous chunk> <broken chunk> [other chunks...]
+Usage: ogg-tools fix [options] <chunks...>
 
-Fix an OGG chunk using the previous one (-o), or all the chunks of a recording
+Fix OGG chunks: a chunk alone (recovered without the first chunk of the
+recording), a chunk using the previous one, or all the chunks of a recording
 (--out-dir)
 
 Arguments:
-  previous chunk             path to the previous chunk (first chunk of the
-                             recording, or previous output of fix)
-  broken chunk               path to the OGG chunk to fix (next raw chunk of the
-                             recording)
-  other chunks               next raw chunks of the recording, in order (with
-                             --out-dir: all the chunks are fixed)
+  chunks                     paths to the OGG chunks, in order: a chunk alone,
+                             the previous chunk (first chunk of the recording,
+                             or previous output of fix) and the next raw chunk,
+                             or all the chunks of the recording (with --out-dir)
 
 Options:
   -o, --out <output path>    path to export the fixed OGG chunk to
   -d, --out-dir <directory>  fix all the chunks of the recording, and write one
                              playable file per chunk in this directory (with the
                              name of the chunk)
+  --header <file>            header donor, to recover chunks without the first
+                             chunk of the recording: the first chunk of another
+                             recording made with the same browser and settings
+                             (default: a header is synthesized from the data)
+  --channels <count>         number of audio channels of a synthesized header
+                             (default: read from the data)
+  --sample-rate <hz>         audio sample rate of a synthesized header (default:
+                             48000)
   --debug                    show debug information
   -h, --help                 display help for command
 ```
@@ -91,6 +98,34 @@ ogg-tools fix chunk-0.ogg chunk-1.ogg chunk-2.ogg -d fixed/
 
 With a glob like `chunk-*.ogg`, the shell sorts the names alphabetically: pad the numbers (`chunk-01`, `chunk-02`…) so that
 `chunk-10` does not come before `chunk-2`.
+
+### Without the first chunk
+
+The first chunk of a recording contains the header that players need. If it is lost, a chunk alone can still be
+turned into a playable file: give only this chunk to `fix`, and the header is rebuilt from what the chunk contains.
+What could be read and what had to be guessed is printed, with warnings if something may go wrong:
+
+```sh
+ogg-tools fix chunk-5.ogg -o chunk-5-recovered.ogg
+```
+
+If you have a recording made with the same browser and settings, its first chunk can be used as a header donor with
+`--header`, instead of a rebuilt header. Without donor, `--channels` and `--sample-rate` set what can not be read from the
+data. Only Opus can be recovered without donor; the pre-skip of the synthesized header is a guess.
+
+```sh
+ogg-tools fix chunk-5.ogg -o chunk-5-recovered.ogg --header other-recording-chunk-0.ogg
+```
+
+The other ways to call `fix` also work when the first chunk is lost, as soon as the first chunk given has no header:
+each chunk is recovered on its own, and the header of the first one is used for the next ones (or the `--header` donor):
+
+```sh
+ogg-tools fix chunk-4.ogg chunk-5.ogg -o chunk-5-recovered.ogg
+ogg-tools fix chunk-03.ogg chunk-04.ogg chunk-05.ogg -d recovered/
+```
+
+See the [README of the package](../README.md) for the details (`recover()`).
 
 ## Merging chunks
 

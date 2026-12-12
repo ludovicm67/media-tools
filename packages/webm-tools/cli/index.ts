@@ -8,6 +8,7 @@ import {
   runProgram,
 } from "@ludovicm67/media-tools-utils/dist/cli.js";
 import { fix } from "../lib/index.js";
+import { recover } from "../lib/recover.js";
 import { print, toJSON } from "./display.js";
 import merge from "./merge.js";
 
@@ -19,12 +20,17 @@ const program = createProgram({
 
 addFixCommand(program, {
   description:
-    "Fix a WebM chunk using the previous one (-o), or all the chunks of a recording (--out-dir)",
-  previousChunk:
-    "path to the previous chunk (first chunk of the recording, or previous output of fix)",
-  brokenChunk: "path to the WebM chunk to fix (next raw chunk of the recording)",
+    "Fix WebM chunks: a chunk alone (recovered without the first chunk of the recording), a chunk using the previous one, or all the chunks of a recording (--out-dir)",
+  chunks:
+    "paths to the WebM chunks, in order: a chunk alone, the previous chunk (first chunk of the recording, or previous output of fix) and the next raw chunk, or all the chunks of the recording (with --out-dir)",
   out: "path to export the fixed WebM chunk to",
   fix,
+  recover: {
+    // EBML header (ID 0x1A45DFA3)
+    hasHeader: (chunk) =>
+      chunk[0] === 0x1a && chunk[1] === 0x45 && chunk[2] === 0xdf && chunk[3] === 0xa3,
+    recover: (chunk, { debug, header, hints }) => recover(chunk, { debug, header, hints }),
+  },
 });
 
 addMergeCommand(program, {

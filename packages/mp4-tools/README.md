@@ -174,6 +174,7 @@ The package provides a `mp4-tools` command line tool to fix or merge chunks, and
 npx @ludovicm67/mp4-tools --help
 npx @ludovicm67/mp4-tools fix first-chunk.mp4 second-chunk.mp4 -o second-chunk-fixed.mp4
 npx @ludovicm67/mp4-tools fix chunk-*.mp4 --out-dir fixed/ # all the chunks, in order: one playable file each
+npx @ludovicm67/mp4-tools fix chunk-5.mp4 -o chunk-5-recovered.mp4 # without the first chunk (see recover)
 npx @ludovicm67/mp4-tools merge chunk-1.mp4 chunk-2.mp4 chunk-3.mp4 -o recording.mp4
 npx @ludovicm67/mp4-tools display recording.mp4
 ```

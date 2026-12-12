@@ -8,7 +8,7 @@ import {
   readPackageVersion,
   runProgram,
 } from "@ludovicm67/media-tools-utils/dist/cli.js";
-import { fix, merge } from "../index.js";
+import { fix, merge, recover } from "../index.js";
 import { print, toJSON } from "./display.js";
 
 const program = createProgram({
@@ -19,12 +19,21 @@ const program = createProgram({
 
 addFixCommand(program, {
   description:
-    "Fix an OGG chunk using the previous one (-o), or all the chunks of a recording (--out-dir)",
-  previousChunk:
-    "path to the previous chunk (first chunk of the recording, or previous output of fix)",
-  brokenChunk: "path to the OGG chunk to fix (next raw chunk of the recording)",
+    "Fix OGG chunks: a chunk alone (recovered without the first chunk of the recording), a chunk using the previous one, or all the chunks of a recording (--out-dir)",
+  chunks:
+    "paths to the OGG chunks, in order: a chunk alone, the previous chunk (first chunk of the recording, or previous output of fix) and the next raw chunk, or all the chunks of the recording (with --out-dir)",
   out: "path to export the fixed OGG chunk to",
   fix,
+  recover: {
+    // First page of a logical stream ("OggS" capture pattern, beginning of stream flag)
+    hasHeader: (chunk) => chunk.toString("latin1", 0, 4) === "OggS" && (chunk[5] & 0x02) !== 0,
+    recover: (chunk, { debug, header, hints }) =>
+      recover(chunk, {
+        debug,
+        header,
+        hints: { channels: hints.channels, inputSampleRate: hints.sampleRate },
+      }),
+  },
 });
 
 addMergeCommand(program, {

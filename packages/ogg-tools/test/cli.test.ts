@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { fix, parse } from "../dist/index.js";
+import { fix, parse, recover } from "../dist/index.js";
 import {
   buildPage,
   FLAG_BOS,
@@ -47,7 +47,7 @@ describe("cli", { timeout: 30_000 }, () => {
   it("shows the help", async () => {
     const { code, stdout } = await run("--help");
     assert.equal(code, 0);
-    assert.match(stdout, /fix \[options\] <previous chunk> <broken chunk>/);
+    assert.match(stdout, /fix \[options\] <chunks\.\.\.>/);
     assert.match(stdout, /merge \[options\]/);
   });
 
@@ -93,10 +93,79 @@ describe("cli", { timeout: 30_000 }, () => {
 
     const garbage = join(dir, "garbage.ogg");
     await writeFile(garbage, "not an ogg file");
-    const invalid = await run("fix", garbage, chunk(1), "-o", out);
+    const invalid = await run("fix", garbage, "-o", out);
     assert.equal(invalid.code, 1);
-    assert.equal(invalid.stderr.trim(), "Error: Missing metadata pages");
+    assert.match(invalid.stderr, /^Error: /);
     assert.equal(await exists(out), false);
+  });
+
+  describe("fix without the first chunk", () => {
+    const recording = firefoxChunks();
+
+    it("recovers a chunk alone", async () => {
+      const out = join(dir, "recovered.ogg");
+      const { code, stdout, stderr } = await run("fix", chunk(2), "-o", out);
+      assert.equal(code, 0, stderr);
+      assert.ok((await readFile(out)).equals(recover(recording[2]).data));
+      assert.match(
+        stdout,
+        /^Recovered '.*firefox-chunk-02\.ogg' \([\d.]+ s, \d+ frames.*\): header synthesized from the data, confidence: \w+\n$/,
+      );
+    });
+
+    it("uses the --header donor", async () => {
+      const donorPath = join(fixturesDir, "firefox-donor.ogg");
+      const out = join(dir, "recovered-donor.ogg");
+      const { code, stdout, stderr } = await run("fix", chunk(2), "-o", out, "--header", donorPath);
+      assert.equal(code, 0, stderr);
+      const header = await readFile(donorPath);
+      assert.ok((await readFile(out)).equals(recover(recording[2], { header }).data));
+      assert.match(stdout, /header copied from the donor/);
+    });
+
+    it("uses the recovered previous chunk as header donor with -o", async () => {
+      const out = join(dir, "recovered-prev.ogg");
+      const { code, stderr } = await run("fix", chunk(1), chunk(2), "-o", out);
+      assert.equal(code, 0, stderr);
+      const header = recover(recording[1]).data;
+      assert.ok((await readFile(out)).equals(recover(recording[2], { header }).data));
+    });
+
+    it("recovers all the chunks with --out-dir", async () => {
+      const outDir = join(dir, "lost-first-fixed");
+      const indexes = [1, 2, 3, 4];
+      const { code, stdout, stderr } = await run("fix", ...indexes.map(chunk), "-d", outDir);
+      assert.equal(code, 0, stderr);
+      const header = recover(recording[1]).data;
+      for (const i of indexes) {
+        const expected = i === 1 ? header : recover(recording[i], { header }).data;
+        const written = await readFile(join(outDir, `firefox-chunk-0${i}.ogg`));
+        assert.ok(written.equals(expected), `output ${i}`);
+        assert.equal(parse(written).pages[0].sequenceNumber, 0);
+      }
+      assert.equal(stdout.match(/^Recovered /gm)?.length, indexes.length);
+    });
+
+    it("passes the hints", async () => {
+      const out = join(dir, "recovered-mono.ogg");
+      const { code, stderr } = await run("fix", chunk(2), "-o", out, "--channels", "1");
+      assert.equal(code, 0, stderr);
+      const expected = recover(recording[2], { hints: { channels: 1 } }).data;
+      assert.ok((await readFile(out)).equals(expected));
+    });
+
+    it("rejects invalid hints", async () => {
+      const { code, stderr } = await run(
+        "fix",
+        chunk(2),
+        "-o",
+        join(dir, "x.ogg"),
+        "--channels",
+        "0",
+      );
+      assert.equal(code, 1);
+      assert.match(stderr, /'--channels <count>' argument '0' is invalid/);
+    });
   });
 });
 
