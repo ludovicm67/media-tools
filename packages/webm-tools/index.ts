@@ -5,6 +5,16 @@ export { Buffer, utils } from "@ludovicm67/media-tools-utils";
 export { default as ebmlSchema } from "./lib/ebml-schema.js";
 export { displayDecodedElements } from "./lib/tools.js";
 export { decode } from "./lib/decoder.js";
+export type {
+  DecodeOptions,
+  DecodeResult,
+  EBMLEvent,
+  SchemaInfo,
+  TagObject,
+  TagValue,
+} from "./lib/decoder.js";
+export { WebMDecodeError } from "./lib/errors.js";
 
 // Export functions that can be used to work with WebM files
-export { fix } from "./lib/index.js";
+export { display, fix } from "./lib/index.js";
+export type { LibOptions } from "./lib/index.js";
