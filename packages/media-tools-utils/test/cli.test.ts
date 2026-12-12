@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, describe, it, mock } from "node:test";
@@ -8,10 +8,12 @@ import {
   addDisplayCommand,
   addFixCommand,
   addMergeCommand,
+  chainFix,
   createProgram,
   formatError,
   jsonReplacer,
   logDebugInfo,
+  outputPaths,
   readInputs,
   readPackageVersion,
   runProgram,
@@ -24,8 +26,13 @@ const { version } = JSON.parse(await readFile(packageJson, "utf8")) as { version
 
 /** Capture what is logged by `console` while running `fn`. */
 const capture = async (fn: () => Promise<void>) => {
-  const logs: Record<"log" | "info" | "error", string[]> = { log: [], info: [], error: [] };
-  for (const method of ["log", "info", "error"] as const) {
+  const logs: Record<"log" | "info" | "warn" | "error", string[]> = {
+    log: [],
+    info: [],
+    warn: [],
+    error: [],
+  };
+  for (const method of ["log", "info", "warn", "error"] as const) {
     mock.method(console, method, (...args: unknown[]) => {
       logs[method].push(args.map(String).join(" "));
     });
@@ -123,10 +130,15 @@ describe("cli helper", () => {
 
   it("logDebugInfo only logs in debug mode", async () => {
     const quiet = await capture(async () => logDebugInfo({}, [["Path", "a"]]));
-    assert.deepEqual(quiet, { log: [], info: [], error: [] });
+    assert.deepEqual(quiet, { log: [], info: [], warn: [], error: [] });
 
     const stdout = await capture(async () => logDebugInfo({ debug: true }, [["Path", "a"]]));
-    assert.deepEqual(stdout, { log: ["> Path: a", ""], info: ["Debug mode enabled"], error: [] });
+    assert.deepEqual(stdout, {
+      log: ["> Path: a", ""],
+      info: ["Debug mode enabled"],
+      warn: [],
+      error: [],
+    });
 
     const stderr = await capture(async () =>
       logDebugInfo({ debug: true }, [["Path", "a"]], "stderr"),
@@ -134,6 +146,7 @@ describe("cli helper", () => {
     assert.deepEqual(stderr, {
       log: [],
       info: [],
+      warn: [],
       error: ["Debug mode enabled", "> Path: a", ""],
     });
   });
@@ -174,7 +187,7 @@ describe("cli helper", () => {
       assert.equal(process.exitCode, undefined, logs.error.join("\n"));
       assert.deepEqual(calls, [{ prev: [1], broken: [2, 3], options: { debug: undefined } }]);
       assert.deepEqual([...(await readFile(out))], [1, 2, 3]);
-      assert.deepEqual(logs, { log: [], info: [], error: [] });
+      assert.deepEqual(logs, { log: [], info: [], warn: [], error: [] });
     });
 
     it("logs the arguments with --debug", async () => {
@@ -207,6 +220,132 @@ describe("cli helper", () => {
       assert.equal(process.exitCode, 1);
       assert.equal(calls.length, 0);
       assert.match(logs.error[0], /^Error: ENOENT: .*missing\.bin/);
+    });
+
+    /** Write the given chunks in a new directory, and return their paths. */
+    const writeChunks = async (name: string, chunks: number[][]): Promise<string[]> => {
+      const chunksDir = join(dir, name);
+      await mkdir(chunksDir, { recursive: true });
+      return Promise.all(
+        chunks.map(async (bytes, i) => {
+          const path = join(chunksDir, `chunk-${i}.bin`);
+          await writeFile(path, Buffer.from(bytes));
+          return path;
+        }),
+      );
+    };
+
+    it("requires one of --out and --out-dir", async () => {
+      const [prev, broken] = await writeChunks("no-output", [[1], [2]]);
+      for (const extra of [[], ["-o", join(dir, "a.bin"), "-d", join(dir, "a")]]) {
+        const { program, calls } = setup();
+        const logs = await capture(() => runProgram(program, argv("fix", prev, broken, ...extra)));
+        assert.equal(process.exitCode, 1);
+        process.exitCode = undefined;
+        assert.equal(calls.length, 0);
+        assert.match(logs.error[0], /One of the '-o, --out <output path>' .* options is required/);
+      }
+    });
+
+    it("requires --out-dir to fix more than one chunk", async () => {
+      const { program, calls } = setup();
+      const paths = await writeChunks("three-with-out", [[1], [2], [3]]);
+      const logs = await capture(() =>
+        runProgram(program, argv("fix", ...paths, "-o", join(dir, "never.bin"))),
+      );
+      assert.equal(process.exitCode, 1);
+      assert.equal(calls.length, 0);
+      assert.match(logs.error[0], /use '-d, --out-dir <directory>'/);
+    });
+
+    it("--out-dir chains fix over all the chunks and writes one file per chunk", async () => {
+      const { program, calls } = setup();
+      const paths = await writeChunks("recording", [[1], [2], [3, 4]]);
+      const outDir = join(dir, "recording-fixed", "nested");
+      const logs = await capture(() => runProgram(program, argv("fix", ...paths, "-d", outDir)));
+      assert.equal(process.exitCode, undefined, logs.error.join("\n"));
+      // The first chunk is kept as is, then each output is fix(previous output, next chunk)
+      assert.deepEqual(
+        calls.map(({ prev, broken }) => ({ prev, broken })),
+        [
+          { prev: [1], broken: [2] },
+          { prev: [1, 2], broken: [3, 4] },
+        ],
+      );
+      assert.deepEqual((await readdir(outDir)).sort(), [
+        "chunk-0.bin",
+        "chunk-1.bin",
+        "chunk-2.bin",
+      ]);
+      assert.deepEqual([...(await readFile(join(outDir, "chunk-0.bin")))], [1]);
+      assert.deepEqual([...(await readFile(join(outDir, "chunk-1.bin")))], [1, 2]);
+      assert.deepEqual([...(await readFile(join(outDir, "chunk-2.bin")))], [1, 2, 3, 4]);
+      assert.deepEqual(logs, { log: [], info: [], warn: [], error: [] });
+    });
+
+    it("--out-dir uses fixRecording when provided and skips chunks without output", async () => {
+      const program = createProgram({ name: "x", description: "x" });
+      let received: number[][] = [];
+      addFixCommand(program, {
+        description: "Fix a chunk",
+        previousChunk: "previous",
+        brokenChunk: "broken",
+        out: "output",
+        fix: () => {
+          throw new Error("fix should not be called");
+        },
+        fixRecording: (chunks) => {
+          received = chunks.map((chunk) => [...chunk]);
+          return [null, Buffer.from([9]), new Uint8Array()];
+        },
+      });
+      const paths = await writeChunks("custom", [[1], [2], [3]]);
+      const outDir = join(dir, "custom-fixed");
+      const logs = await capture(() => runProgram(program, argv("fix", ...paths, "-d", outDir)));
+      assert.equal(process.exitCode, undefined, logs.error.join("\n"));
+      assert.deepEqual(received, [[1], [2], [3]]);
+      assert.deepEqual(await readdir(outDir), ["chunk-1.bin"]);
+      assert.deepEqual([...(await readFile(join(outDir, "chunk-1.bin")))], [9]);
+      assert.equal(logs.warn.length, 2);
+      assert.match(logs.warn[0], /Skipping '.*chunk-0\.bin': it does not give a playable file/);
+    });
+
+    it("--out-dir refuses to overwrite the input chunks, before fixing anything", async () => {
+      const { program, calls } = setup();
+      const paths = await writeChunks("in-place", [[1], [2]]);
+      const logs = await capture(() =>
+        runProgram(program, argv("fix", ...paths, "-d", join(dir, "in-place"))),
+      );
+      assert.equal(process.exitCode, 1);
+      assert.equal(calls.length, 0);
+      assert.match(logs.error[0], /would be overwritten, choose another directory/);
+      assert.deepEqual([...(await readFile(paths[0]))], [1]);
+    });
+  });
+
+  describe("chainFix and outputPaths", () => {
+    it("chainFix keeps the first chunk and chains the next ones", () => {
+      const outputs = chainFix(
+        [Buffer.from([1]), Buffer.from([2]), Buffer.from([3])],
+        (prev, broken) => new Uint8Array([...prev, ...broken]),
+      );
+      assert.deepEqual(
+        outputs.map((output) => [...output]),
+        [[1], [1, 2], [1, 2, 3]],
+      );
+      assert.deepEqual(
+        chainFix([], () => new Uint8Array()),
+        [],
+      );
+    });
+
+    it("outputPaths keeps the file names and rejects collisions", () => {
+      assert.deepEqual(outputPaths(["a/x.webm", "b/y.webm"], "out"), [
+        join("out", "x.webm"),
+        join("out", "y.webm"),
+      ]);
+      assert.throws(() => outputPaths(["a/x.webm", "b/x.webm"], "out"), /same file name/);
+      assert.throws(() => outputPaths(["a/x.webm"], "a"), /would be overwritten/);
     });
   });
 
@@ -287,7 +426,7 @@ describe("cli helper", () => {
         process.exitCode = undefined;
         const logs = await capture(() => runProgram(program, argv(...args)));
         assert.equal(process.exitCode, 1);
-        assert.deepEqual(logs, { log: [], info: [], error: ["Error: Invalid file"] });
+        assert.deepEqual(logs, { log: [], info: [], warn: [], error: ["Error: Invalid file"] });
       }
     });
   });

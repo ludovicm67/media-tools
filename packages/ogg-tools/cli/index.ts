@@ -18,10 +18,11 @@ const program = createProgram({
 });
 
 addFixCommand(program, {
-  description: "Fix a OGG file using the previous chunk",
+  description:
+    "Fix an OGG chunk using the previous one (-o), or all the chunks of a recording (--out-dir)",
   previousChunk:
-    "path to the previous chunk (first chunk of the recording or previous output of fix)",
-  brokenChunk: "path to the OGG file to fix (broken chunk)",
+    "path to the previous chunk (first chunk of the recording, or previous output of fix)",
+  brokenChunk: "path to the OGG chunk to fix (next raw chunk of the recording)",
   out: "path to export the fixed OGG chunk to",
   fix,
 });

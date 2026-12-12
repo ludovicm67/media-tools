@@ -8,7 +8,8 @@
  * @module
  */
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { Command } from "commander";
 
 export { Command };
@@ -155,10 +156,80 @@ export interface FixCommandConfig {
   out: string;
   /** Fix the broken chunk using the previous one. */
   fix: (prevChunk: Buffer, brokenChunk: Buffer, options: CommandOptions) => Uint8Array;
+  /**
+   * Fix all the raw chunks of a recording, in order (used with `--out-dir`).
+   *
+   * @returns One output per chunk: a file playable on its own, or `null` if the chunk does not
+   *          give a playable file (for example if it only contains headers).
+   *          Default: the first chunk as is, then chained calls to `fix` (`prev = fix(prev, next)`).
+   */
+  fixRecording?: (chunks: Buffer[], options: CommandOptions) => (Uint8Array | null)[];
 }
 
 /**
- * Add a `fix <previous chunk> <broken chunk> -o <output path> [--debug]` command.
+ * Fix all the raw chunks of a recording by chaining calls to `fix`: the first chunk is kept as is,
+ * then each output is `fix(previous output, next chunk)`.
+ *
+ * @param chunks The raw chunks of the recording, in order.
+ * @param fix The function fixing a chunk using the previous one.
+ * @param options Options passed to `fix`.
+ * @returns One playable file per chunk.
+ */
+export const chainFix = (
+  chunks: readonly Buffer[],
+  fix: FixCommandConfig["fix"],
+  options: CommandOptions = {},
+): Uint8Array[] => {
+  const outputs: Uint8Array[] = [];
+  let previous: Buffer | undefined;
+  for (const chunk of chunks) {
+    const fixed = previous ? fix(previous, chunk, options) : chunk;
+    previous = Buffer.isBuffer(fixed)
+      ? fixed
+      : Buffer.from(fixed.buffer, fixed.byteOffset, fixed.byteLength);
+    outputs.push(previous);
+  }
+  return outputs;
+};
+
+/**
+ * Compute where each fixed chunk is written with `--out-dir`: the directory, with the file name
+ * of the input. Throws if two inputs have the same file name, or if an output would overwrite
+ * an input.
+ *
+ * @param inputs Paths of the input chunks.
+ * @param outDir Output directory.
+ * @returns The output path of each input, in the same order.
+ */
+export const outputPaths = (inputs: readonly string[], outDir: string): string[] => {
+  const outputs = inputs.map((input) => join(outDir, basename(input)));
+  const seen = new Set<string>();
+  for (const output of outputs) {
+    if (seen.has(output)) {
+      throw new Error(
+        `Several chunks have the same file name ('${basename(output)}'): they would be written to the same output file`,
+      );
+    }
+    seen.add(output);
+  }
+  const resolvedInputs = new Set(inputs.map((input) => resolve(input)));
+  const overwritten = outputs.find((output) => resolvedInputs.has(resolve(output)));
+  if (overwritten) {
+    throw new Error(
+      `The output directory contains the input chunks: '${overwritten}' would be overwritten, choose another directory`,
+    );
+  }
+  return outputs;
+};
+
+/**
+ * Add a `fix` command:
+ *
+ * - `fix <previous chunk> <broken chunk> -o <output path>`: fix one chunk using the previous one
+ *   (the first chunk of the recording, or the previous output of `fix`);
+ * - `fix <first chunk> <second chunk> [other chunks...] --out-dir <directory>`: fix all the raw
+ *   chunks of a recording, in order, and write one playable file per chunk in the directory,
+ *   with the file name of the chunk.
  *
  * @param program The program.
  * @param config Configuration of the command.
@@ -170,23 +241,67 @@ export const addFixCommand = (program: Command, config: FixCommandConfig): Comma
     .description(config.description)
     .argument("<previous chunk>", config.previousChunk)
     .argument("<broken chunk>", config.brokenChunk)
-    .requiredOption("-o, --out <output path>", config.out)
+    .argument(
+      "[other chunks...]",
+      "next raw chunks of the recording, in order (with --out-dir: all the chunks are fixed)",
+    )
+    .option("-o, --out <output path>", config.out)
+    .option(
+      "-d, --out-dir <directory>",
+      "fix all the chunks of the recording, and write one playable file per chunk in this directory (with the name of the chunk)",
+    )
     .option("--debug", "show debug information")
     .action(
       async (
         prevChunkPath: string,
         brokenChunkPath: string,
-        options: CommandOptions & { out: string },
+        otherChunksPaths: string[],
+        options: CommandOptions & { out?: string; outDir?: string },
       ) => {
-        const { debug, out } = options;
+        const { debug, out, outDir } = options;
+        if ((out === undefined) === (outDir === undefined)) {
+          throw new Error(
+            "One of the '-o, --out <output path>' (one chunk) or '-d, --out-dir <directory>' (all chunks) options is required",
+          );
+        }
+
+        if (out !== undefined) {
+          if (otherChunksPaths.length > 0) {
+            throw new Error(
+              "To fix more than one chunk, use '-d, --out-dir <directory>' instead of '-o, --out <output path>'",
+            );
+          }
+          logDebugInfo(options, [
+            ["Previous chunk path", prevChunkPath],
+            ["Broken chunk path", brokenChunkPath],
+            ["Output path", out],
+          ]);
+          const [prevChunk, brokenChunk] = await readInputs([prevChunkPath, brokenChunkPath]);
+          const output = config.fix(prevChunk, brokenChunk, { debug });
+          await writeOutput(out, output, { debug, label: "fixed chunk" });
+          return;
+        }
+
+        const inputPaths = [prevChunkPath, brokenChunkPath, ...otherChunksPaths];
+        const outputs = outputPaths(inputPaths, outDir as string);
         logDebugInfo(options, [
-          ["Previous chunk path", prevChunkPath],
-          ["Broken chunk path", brokenChunkPath],
-          ["Output path", out],
+          ["Chunks", inputPaths.join(", ")],
+          ["Output directory", outDir],
         ]);
-        const [prevChunk, brokenChunk] = await readInputs([prevChunkPath, brokenChunkPath]);
-        const output = config.fix(prevChunk, brokenChunk, { debug });
-        await writeOutput(out, output, { debug, label: "fixed chunk" });
+        const chunks = await readInputs(inputPaths);
+        const fixed = config.fixRecording
+          ? config.fixRecording(chunks, { debug })
+          : chainFix(chunks, config.fix, { debug });
+        await mkdir(outDir as string, { recursive: true });
+        for (const [i, data] of fixed.entries()) {
+          if (data === null || data.length === 0) {
+            console.warn(
+              `Skipping '${inputPaths[i]}': it does not give a playable file on its own`,
+            );
+            continue;
+          }
+          await writeOutput(outputs[i], data, { debug, label: "fixed chunk" });
+        }
       },
     );
 

@@ -7,7 +7,7 @@ import {
   readPackageVersion,
   runProgram,
 } from "@ludovicm67/media-tools-utils/dist/cli.js";
-import { fix } from "../index.js";
+import { createFixer, fix } from "../index.js";
 import { print, toJSON } from "./display.js";
 import merge from "./merge.js";
 
@@ -18,11 +18,21 @@ const program = createProgram({
 });
 
 addFixCommand(program, {
-  description: "Fix a MP4 file using the previous chunk",
-  previousChunk: "path to the previous chunk (first chunk or previous fixed chunk)",
-  brokenChunk: "path to the MP4 file to fix (broken chunk)",
+  description:
+    "Fix an MP4 chunk using the previous one (-o), or all the chunks of a recording (--out-dir)",
+  previousChunk:
+    "path to the previous chunk (first chunk of the recording, or previous output of fix)",
+  brokenChunk: "path to the MP4 chunk to fix (next raw chunk of the recording)",
   out: "path to export the fixed MP4 chunk to",
   fix,
+  // The outputs of the stateful fixer contain no incomplete box (and no rest box)
+  fixRecording: (chunks, { debug }) => {
+    const fixer = createFixer({ debug });
+    return chunks.map((chunk) => {
+      const output = fixer.push(chunk);
+      return output.length > 0 ? output : null;
+    });
+  },
 });
 
 addMergeCommand(program, {

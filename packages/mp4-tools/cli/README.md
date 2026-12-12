@@ -31,14 +31,14 @@ Usage: mp4-tools [options] [command]
 A set of tools for working with MP4 files
 
 Options:
-  -V, --version                                                   output the version number
-  -h, --help                                                      display help for command
+  -V, --version                                                    output the version number
+  -h, --help                                                       display help for command
 
 Commands:
-  fix [options] <previous chunk> <broken chunk>                   Fix a MP4 file using the previous chunk
-  merge [options] <first chunk> <second chunk> [other chunks...]  Merge MP4 chunks of a single recording together (raw chunks and/or fixed chunks, in order). The first chunk should be a sane chunk.
-  display [options] <file name>                                   Display the boxes of a MP4 file
-  help [command]                                                  display help for command
+  fix [options] <previous chunk> <broken chunk> [other chunks...]  Fix an MP4 chunk using the previous one (-o), or all the chunks of a recording (--out-dir)
+  merge [options] <first chunk> <second chunk> [other chunks...]   Merge MP4 chunks of a single recording together (raw chunks and/or fixed chunks, in order). The first chunk should be a sane chunk.
+  display [options] <file name>                                    Display the boxes of a MP4 file
+  help [command]                                                   display help for command
 ```
 
 Replace `mp4-tools` with `node dist/cli/index.js` in the `Usage` section to know how to run the commands.
@@ -51,20 +51,48 @@ Use `-V` (or `--version`) to show the version of the CLI.
 ## Fixing the chunks
 
 ```
-Usage: mp4-tools fix [options] <previous chunk> <broken chunk>
+Usage: mp4-tools fix [options] <previous chunk> <broken chunk> [other chunks...]
 
-Fix a MP4 file using the previous chunk
+Fix an MP4 chunk using the previous one (-o), or all the chunks of a recording
+(--out-dir)
 
 Arguments:
-  previous chunk           path to the previous chunk (first chunk or previous
-                           fixed chunk)
-  broken chunk             path to the MP4 file to fix (broken chunk)
+  previous chunk             path to the previous chunk (first chunk of the
+                             recording, or previous output of fix)
+  broken chunk               path to the MP4 chunk to fix (next raw chunk of the
+                             recording)
+  other chunks               next raw chunks of the recording, in order (with
+                             --out-dir: all the chunks are fixed)
 
 Options:
-  -o, --out <output path>  path to export the fixed MP4 chunk to
-  --debug                  show debug information
-  -h, --help               display help for command
+  -o, --out <output path>    path to export the fixed MP4 chunk to
+  -d, --out-dir <directory>  fix all the chunks of the recording, and write one
+                             playable file per chunk in this directory (with the
+                             name of the chunk)
+  --debug                    show debug information
+  -h, --help                 display help for command
 ```
+
+To fix one chunk, give the previous chunk (the first chunk of the recording, or the previous output of `fix`), the
+next raw chunk and `-o`:
+
+```sh
+mp4-tools fix chunk-0.mp4 chunk-1.mp4 -o chunk-1-fixed.mp4
+mp4-tools fix chunk-1-fixed.mp4 chunk-2.mp4 -o chunk-2-fixed.mp4
+```
+
+To fix all the chunks of a recording at once, give them all, in order, with `-d` (or `--out-dir`): one file playable
+on its own is written per chunk in the directory, with the name of the chunk.
+The chunks are fixed like `createFixer` does: the incomplete end of a chunk is kept for the next one instead of being
+written, and a chunk that completes no fragment (a first chunk with only `ftyp` + `moov`) gives no file, with a warning.
+The directory is created if needed, and it can not be the directory of the chunks, so that they are not overwritten.
+
+```sh
+mp4-tools fix chunk-0.mp4 chunk-1.mp4 chunk-2.mp4 -d fixed/
+```
+
+With a glob like `chunk-*.mp4`, the shell sorts the names alphabetically: pad the numbers (`chunk-01`, `chunk-02`…) so that
+`chunk-10` does not come before `chunk-2`.
 
 The output can be used as the previous chunk to fix the next chunk.
 See the [README of the package](../README.md#fixing-chunks) for the details.
