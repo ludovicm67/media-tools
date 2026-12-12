@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  addDisplayCommand,
   addFixCommand,
   addMergeCommand,
   createProgram,
@@ -8,6 +9,7 @@ import {
   runProgram,
 } from "@ludovicm67/media-tools-utils/dist/cli.js";
 import { fix, merge } from "../index.js";
+import { print, toJSON } from "./display.js";
 
 const program = createProgram({
   name: "ogg-tools",
@@ -30,6 +32,13 @@ addMergeCommand(program, {
   out: "path to export the merged OGG file to",
   // The chunks are validated: merging separate recordings is rejected.
   merge: async (paths) => merge(await readInputs(paths)),
+});
+
+addDisplayCommand(program, {
+  description: "Display the pages of a OGG file",
+  file: "path to the OGG file",
+  print,
+  toJSON,
 });
 
 await runProgram(program);
