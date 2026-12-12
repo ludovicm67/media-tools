@@ -78,7 +78,8 @@ export const readOpusPacket = (packet: Uint8Array): OpusPacketInfo | undefined =
         return undefined;
       }
       const second = length - 1 - first.size - first.length;
-      return first.length <= MAX_FRAME_LENGTH && second >= 0 && second <= MAX_FRAME_LENGTH
+      // (a coded frame length is at most 255 + 4 * 255 = 1275 bytes)
+      return second >= 0 && second <= MAX_FRAME_LENGTH
         ? { samples: 2 * frameSize, stereo }
         : undefined;
     }
@@ -117,7 +118,7 @@ export const readOpusPacket = (packet: Uint8Array): OpusPacketInfo | undefined =
         let total = 0;
         for (let i = 0; i < count - 1; i++) {
           const frame = readFrameLength(packet, offset);
-          if (frame === undefined || frame.length > MAX_FRAME_LENGTH) {
+          if (frame === undefined) {
             return undefined;
           }
           offset += frame.size;

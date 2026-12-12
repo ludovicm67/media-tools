@@ -299,7 +299,7 @@ describe("recover", { timeout: TIMEOUT }, () => {
     const { data } = recover(last);
     const pagesOut = readPages(data).pages;
     const pagesIn = readPages(last).pages;
-    assert.equal(pagesOut.at(-1)?.flags & FLAG_EOS, FLAG_EOS);
+    assert.equal(pagesOut.at(-1)!.flags & FLAG_EOS, FLAG_EOS);
     // The last page holds fewer samples than its packets (end trimming): same difference
     const trimIn = pagesIn.at(-1)!.granule - pagesIn.at(-2)!.granule;
     const trimOut = pagesOut.at(-1)!.granule - pagesOut.at(-2)!.granule;
@@ -339,6 +339,148 @@ describe("recover", { timeout: TIMEOUT }, () => {
       paginate([Buffer.from([0x03, 0x00, 1, 2]), Buffer.from([0x03, 0x00])], {}),
     );
     assert.throws(() => recover(notOpus), /not valid Opus packets/);
+  });
+});
+
+describe("recover edge cases", () => {
+  /** Valid Opus packets (CELT 20 ms, mono), of different sizes. */
+  const celt = (count: number, first = 0xf8) =>
+    Array.from({ length: count }, (_, i) => {
+      const packet = Buffer.alloc(30 + i, i + 1);
+      packet[0] = first;
+      return packet;
+    });
+
+  it("drops a leading page that only ends a packet, and a trailing page that only starts one", () => {
+    const packets = celt(12);
+    const lead = buildPage({
+      flags: FLAG_CONTINUED,
+      serial: 5,
+      sequence: 9,
+      granule: 960n,
+      lacing: [100],
+      body: Buffer.alloc(100, 7),
+    });
+    const pages = paginate(packets, { serial: 5, firstSequence: 10, maxSegments: 4 });
+    const tail = buildPage({
+      serial: 5,
+      sequence: 10 + pages.length,
+      granule: NO_GRANULE,
+      lacing: [255],
+      body: Buffer.alloc(255, 8),
+    });
+    const { data, report } = recover(Buffer.concat([lead, ...pages, tail]));
+    const { audio } = checkOutput(data, "lead and tail");
+    assert.deepEqual(audio, packets);
+    assert.equal(report.droppedFrames, 2);
+    assert.equal(report.pages, pages.length + 2);
+  });
+
+  it("finds the header pages among other streams", () => {
+    const stream = opusStream({ packets: 10, serial: 1 });
+    const unknownBos = buildPage({ flags: FLAG_BOS, serial: 2, body: Buffer.from("FLAC....") });
+    const input = Buffer.concat([
+      stream.headerPages[0],
+      unknownBos,
+      ...stream.headerPages.slice(1),
+      ...stream.pages.slice(stream.headerPages.length),
+    ]);
+    const { data, report } = recover(input);
+    const { audio } = checkOutput(data, "interleaved");
+    assert.equal(report.header, "data");
+    assert.deepEqual(audio, stream.audioPackets);
+  });
+
+  it("rejects a donor with incomplete header pages", () => {
+    const head = readPages(donor).pages[0];
+    const onlyHead = donor.subarray(0, head.offset + head.length);
+    assert.throws(() => recover(chunks[2], { header: onlyHead }), /header donor/);
+  });
+
+  it("logs what it does in debug mode", (t) => {
+    const debug = t.mock.method(console, "debug", () => {});
+    recover(chunks[2], { debug: true });
+    assert.ok(debug.mock.callCount() > 0);
+    assert.match(String(debug.mock.calls[0].arguments[0]), /\[ogg-tools\] recover/);
+  });
+
+  it("warns when the packets do not look like Opus, with an Opus header", () => {
+    const stream = opusStream({ packets: 4 });
+    const invalid = paginate([Buffer.from([0x03, 0x00, 1]), Buffer.from([0x03, 0x00])], {
+      serial: 0x1234abcd,
+      firstSequence: stream.headerPages.length,
+    });
+    const { report } = recover(Buffer.concat([...stream.headerPages, ...invalid]));
+    assert.equal(report.header, "data");
+    assert.ok(report.warnings.includes("2 of 2 packets are not valid Opus packets"));
+    assert.equal(report.confidence, "low");
+  });
+
+  it("warns when a mono donor gets stereo packets", () => {
+    const pages = paginate(celt(10, 0xfc), { serial: 3, firstSequence: 4 });
+    const { report } = recover(Buffer.concat(pages), { header: donor });
+    assert.ok(
+      report.warnings.includes("The donor header is mono, but the chunk has stereo packets"),
+    );
+  });
+
+  it("recomputes granule positions that are not monotonic", () => {
+    const packets = celt(12);
+    // A packet spanning 3 pages (a page without granule position), then granules going back
+    packets[3] = Buffer.concat([Buffer.from([0xf8]), Buffer.alloc(600, 9)]);
+    const first = paginate(packets.slice(0, 6), {
+      serial: 4,
+      firstSequence: 3,
+      maxSegments: 1,
+      granuleStart: 100_000n,
+    });
+    const second = paginate(packets.slice(6), {
+      serial: 4,
+      firstSequence: 3 + first.length,
+      maxSegments: 2,
+    });
+    assert.ok(readPages(Buffer.concat(first)).pages.some((p) => p.granule === NO_GRANULE));
+    const { data, report } = recover(Buffer.concat([...first, ...second]));
+    const { audio } = checkOutput(data, "not monotonic");
+    assert.deepEqual(audio, packets);
+    assert.ok(
+      report.warnings.includes(
+        "The granule positions were not monotonic: recomputed from the packets",
+      ),
+    );
+    const granules = readPages(data)
+      .pages.map((p) => p.granule)
+      .filter((g) => g !== NO_GRANULE && g > 0n);
+    // Recomputed from the packet durations (the first page is already past the pre-skip)
+    assert.equal(granules[0], 960n);
+    assert.equal(granules.at(-1), 12n * 960n);
+  });
+
+  it("keeps the granule positions of other codecs (Vorbis)", () => {
+    const serial = 6;
+    const vorbisHeader = (type: number) =>
+      Buffer.concat([Buffer.from([type]), Buffer.from("vorbis"), Buffer.alloc(30, type)]);
+    const header = [
+      buildPage({ flags: FLAG_BOS, serial, sequence: 0, granule: 0n, body: vorbisHeader(1) }),
+      ...paginate([vorbisHeader(3), vorbisHeader(5)], {
+        serial,
+        firstSequence: 1,
+        samplesPerPacket: 0,
+      }),
+    ];
+    const audio = paginate(
+      Array.from({ length: 5 }, (_, i) => Buffer.alloc(20, i)),
+      { serial, firstSequence: 2, samplesPerPacket: 1024, granuleStart: 5000n },
+    );
+    const { data, report } = recover(Buffer.concat([...header, ...audio]));
+    assert.equal(report.tracks[0].codec, "vorbis");
+    assert.equal(report.duration, 0);
+    assert.ok(report.warnings.includes("Granule positions of vorbis streams are kept as is"));
+    const out = readPages(data).pages;
+    assert.deepEqual(
+      out.slice(-audio.length).map((p) => p.granule),
+      readPages(Buffer.concat(audio)).pages.map((p) => p.granule),
+    );
   });
 });
 
