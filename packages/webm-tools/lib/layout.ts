@@ -5,10 +5,6 @@ import { writeUnsigned } from "./utils.js";
 /** Element IDs of the elements written by this library. */
 export const ID = {
   Segment: 0x18538067,
-  SeekHead: 0x114d9b74,
-  Seek: 0x4dbb,
-  SeekID: 0x53ab,
-  SeekPosition: 0x53ac,
   Info: 0x1549a966,
   Duration: 0x4489,
   Void: 0xec,
@@ -77,18 +73,12 @@ export const element = (id: number, parts: Uint8Array[]): Buffer => {
  *
  * @param id Element ID.
  * @param value Value.
- * @param length Number of bytes of the value (default: the shortest).
+ * @param length Number of bytes of the value.
  * @returns Bytes.
  */
-export const uintElement = (id: number, value: number, length?: number): Buffer => {
-  let len = length ?? 1;
-  if (length === undefined) {
-    while (len < 8 && value >= 2 ** (8 * len)) {
-      len += 1;
-    }
-  }
-  const data = Buffer.alloc(len);
-  writeUnsigned(data, 0, len, value);
+export const uintElement = (id: number, value: number, length: number): Buffer => {
+  const data = Buffer.alloc(length);
+  writeUnsigned(data, 0, length, value);
   return element(id, [data]);
 };
 
@@ -246,8 +236,8 @@ const SEGMENT_UNKNOWN_SIZE_HEADER = [
   0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 ];
 
-/** Segment children that are not copied in the header (their content would be wrong). */
-const DROPPED_HEADER_ELEMENTS = new Set(["SeekHead", "Cues", "CRC-32"]);
+/** Segment children that are not copied (their content would be wrong, or is written again). */
+export const DROPPED_ELEMENTS = new Set(["SeekHead", "Cues", "CRC-32"]);
 
 /** Header of a chunk, rebuilt. */
 export interface Header {
@@ -256,8 +246,6 @@ export interface Header {
   segmentDataStart: number;
   /** Offset of the Duration element in `bytes`, or `null` if there is none. */
   durationOffset: number | null;
-  /** The children of the Segment in the header, with their offset in `bytes`. */
-  elements: Array<{ id: number; name: string; offset: number }>;
 }
 
 /**
@@ -279,7 +267,7 @@ export const buildHeader = (
   const { buffer } = parsed;
   const { ebml, segment, headerChildren, infoChildren } = getSegmentLayout(parsed);
   const children = headerChildren.filter(
-    (tag) => isComplete(tag, buffer.length) && !DROPPED_HEADER_ELEMENTS.has(tag.name),
+    (tag) => isComplete(tag, buffer.length) && !DROPPED_ELEMENTS.has(tag.name),
   );
   if (
     ebml === null ||
@@ -297,7 +285,6 @@ export const buildHeader = (
     Buffer.from(SEGMENT_UNKNOWN_SIZE_HEADER),
   ];
   const segmentDataStart = parts[0].length + SEGMENT_UNKNOWN_SIZE_HEADER.length;
-  const elements: Header["elements"] = [];
   let length = segmentDataStart;
   let durationOffset: number | null = null;
   for (const tag of children) {
@@ -307,9 +294,8 @@ export const buildHeader = (
       bytes = info.bytes;
       durationOffset = length + info.durationOffset;
     }
-    elements.push({ id: tag.tag, name: tag.name, offset: length });
     parts.push(bytes);
     length += bytes.length;
   }
-  return { bytes: Buffer.concat(parts), segmentDataStart, durationOffset, elements };
+  return { bytes: Buffer.concat(parts), segmentDataStart, durationOffset };
 };

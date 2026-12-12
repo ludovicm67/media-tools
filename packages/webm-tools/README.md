@@ -44,11 +44,12 @@ The output is made of:
 
 1. the header of `prevChunk`: the EBML header, the Segment (written with an "unknown" size) and the
    elements that come before the first Cluster (Info, Tracks…), without SeekHead and Cues, as their
-   content would be wrong. The duration of the output is written in the Info element (see below);
+   content would be wrong. The duration of the output is written in the Info element, and a Cues
+   element indexes its Clusters (see below);
 2. the trailing incomplete element of `prevChunk`, if any: its end is at the beginning of `brokenChunk`.
    If `prevChunk` ends inside a Cluster, a new Cluster is created to hold the blocks that belong to it.
    Nothing that is complete in `prevChunk` is copied again;
-3. `brokenChunk`.
+3. `brokenChunk` (without its complete SeekHead and Cues elements, if any).
 
 Timestamps are rebased so that each output starts at 0, and the time between frames is kept.
 When a chunk boundary falls inside a Cluster, the Timecode of the next Cluster is estimated from
@@ -60,13 +61,20 @@ duplicates no frame: each frame is complete in exactly one of the outputs.
 The last element of an output can be incomplete (it is completed in the next output); players
 handle this fine.
 
-Each output has a Duration (`Info > Duration`, which MediaRecorder doesn't write): players show its
-real duration instead of `Infinity`, and can seek in it. It is the end of the last complete frame
-(its timestamp plus its duration: read from the Opus packet for Opus audio, else the `DefaultDuration`
-of the track or the time between the last two frames of the track); the trailing incomplete
-element doesn't count. There is no Duration when the output has no complete frame. Only the Info
-element changes: the media data is the same as without it. Use `fix(prev, next, { duration: false })`
-to leave the Info element as is.
+Each output has a Duration and Cues, which MediaRecorder doesn't write, so that players show its
+real duration instead of `Infinity` and can seek in it:
+
+- `Info > Duration` is the end of the last complete frame (its timestamp plus its duration: read
+  from the Opus packet for Opus audio, else the `BlockDuration` or `DefaultDuration`, else the time
+  between the last two frames of the track, minus the `DiscardPadding`); the trailing incomplete
+  element doesn't count. There is no Duration when the output has no complete frame.
+- The Cues element (an index of the Clusters: one CuePoint per Cluster, for the first keyframe of the
+  first video track, or else for the first frame of the first track) is put before the first
+  Cluster: an output usually ends with an incomplete element, after which nothing can be added.
+  Chromium needs it to seek in recordings whose blocks are not flagged as keyframes (Firefox's).
+
+The media data is the same as without them. Use `fix(prev, next, { duration: false, cues: false })`
+to get the previous behaviour (the Info element as is, no Cues).
 
 `fix` throws an `Error` if `prevChunk` doesn't contain a complete header (EBML header, Segment and
 Tracks), and a `WebMDecodeError` if the data is invalid.
@@ -92,23 +100,17 @@ mediaRecorder.addEventListener("stop", () => {
 `fixDuration(file, options?)` returns a new `Buffer` (the input is not modified):
 
 - `Info > Duration` is written (or replaced), like `fix` does;
+- unless the `cues` option is `false`, a Cues element is added before the first Cluster, like
+  `fix` does;
 - if the file is complete (it doesn't end in the middle of an element), the Segment and the
-  Clusters get a known size and, unless the `cues` option is `false`, a Cues element (an index of
-  the Clusters: one CuePoint per Cluster, for the first keyframe of the first video track, or else of
-  the first track) is added at the end of the Segment, with a SeekHead pointing to it (and to the
-  Info and Tracks elements) at its beginning;
-- if the file ends in the middle of an element, only the Duration is written (the Segment keeps an
-  unknown size, as Cues can't be put after an incomplete element);
+  Clusters get a known size (when their size field is long enough, which is the case for
+  MediaRecorder files); otherwise, the Segment keeps an unknown size;
 - the existing SeekHead and Cues are removed (their content would be wrong); the media data
   (Clusters and blocks) and the timestamps are not changed.
 
 Applying it again gives the same result. The file is copied once (the header changes size).
 It throws an `Error` if the file doesn't contain a complete header (EBML header, Segment and
 Tracks), and a `WebMDecodeError` if the data is invalid.
-
-The outputs of `fix` can also be given to `fixDuration`: they already have a Duration, and they get
-Cues if they end on an element boundary. But `fix` doesn't add Cues itself: an output usually ends
-with an incomplete element (completed in the next output), after which nothing can be added.
 
 ### Browser support
 

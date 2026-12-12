@@ -59,7 +59,10 @@ describe("fix()", () => {
   });
 
   test("returns a Buffer starting with the header of the previous chunk as is, with duration: false", () => {
-    const output = fix(recording.subarray(0, 100), recording.subarray(100), { duration: false });
+    const output = fix(recording.subarray(0, 100), recording.subarray(100), {
+      duration: false,
+      cues: false,
+    });
     assert.deepEqual(Buffer.from(output.subarray(0, header.length)), Buffer.from(header));
     assert.equal(durationOf(output), undefined);
   });
@@ -82,7 +85,7 @@ describe("fix()", () => {
     const block = blocks[4][1];
     for (let offset = block.start + 1; offset < block.end; offset += 1) {
       const [prev, next] = splitAt(recording, [offset]);
-      const output = fix(prev, next);
+      const output = fix(prev, next, { cues: false });
       assert.equal(decode(output).truncated, false);
       assert.deepEqual(
         [...blockKeys(prev), ...blockKeys(output)],
@@ -104,7 +107,7 @@ describe("fix()", () => {
       ([kind, tag]) => kind === "start" && tag.name === "Cluster",
     )[1][1];
     const [prev, next] = splitAt(recording, [secondCluster.start]);
-    const output = fix(prev, next);
+    const output = fix(prev, next, { cues: false });
     // Only the Timecodes change (60 -> 0, 120 -> 60), and a Duration is added
     assert.equal(output.length, fixedHeader(1).length + next.length);
     assert.deepEqual(names(output), [...names(fixedHeader(1)), ...names(next)]);
@@ -136,8 +139,20 @@ describe("fix()", () => {
   test("works when the previous chunk is only the header", () => {
     const [prev, next] = splitAt(recording, [header.length]);
     // The last block is at 140 ms and lasts 20 ms (TOC byte 120: 20 ms Opus frame)
-    assert.deepEqual(Buffer.from(fix(prev, next)), Buffer.from(concat(fixedHeader(160), next)));
-    assert.deepEqual(Buffer.from(fix(prev, next, { duration: false })), Buffer.from(recording));
+    assert.deepEqual(
+      Buffer.from(fix(prev, next, { cues: false })),
+      Buffer.from(concat(fixedHeader(160), next)),
+    );
+    assert.deepEqual(
+      Buffer.from(fix(prev, next, { duration: false, cues: false })),
+      Buffer.from(recording),
+    );
+    // By default, a Cues element is added before the first Cluster (one CuePoint per Cluster)
+    const cuePoint = ["CuePoint", "CueTime", "CueTrackPositions", "CueTrack", "CueClusterPosition"];
+    assert.deepEqual(
+      names(fix(prev, next)).slice(names(fixedHeader(1)).length, -names(next).length),
+      ["Cues", ...cuePoint, ...cuePoint, ...cuePoint],
+    );
   });
 
   test("can be chained (prev = fix(prev, next))", () => {

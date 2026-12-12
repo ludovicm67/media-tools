@@ -2,7 +2,14 @@ import { Buffer } from "@ludovicm67/media-tools-utils";
 import { displayDecodedElements } from "./tools.js";
 import { parse } from "./decoder.js";
 import { getMediaTiming, getTrackHistory, rewriteTimestamps } from "./timestamps.js";
-import { buildHeader, writeDurationElement } from "./layout.js";
+import {
+  buildHeader,
+  DROPPED_ELEMENTS,
+  getSegmentLayout,
+  isComplete,
+  writeDurationElement,
+} from "./layout.js";
+import { buildCues } from "./cues.js";
 import { toBuffer } from "./utils.js";
 
 export interface LibOptions {
@@ -16,6 +23,12 @@ export interface FixOptions extends LibOptions {
    * (instead of `Infinity`) and can seek. Default: `true`.
    */
   duration?: boolean;
+  /**
+   * Add a Cues element (an index of the Clusters) before the first Cluster of the output, so that
+   * players can seek in it (Chromium needs it when the blocks are not flagged as keyframes, like in
+   * Firefox recordings). Default: `true`.
+   */
+  cues?: boolean;
 }
 
 /** Cluster ID followed by an 8-byte "unknown" size, then a Timecode element (8-byte value: 0). */
@@ -49,7 +62,7 @@ export const fix = (
   brokenChunk: Uint8Array,
   options?: FixOptions,
 ): Buffer => {
-  const { debug, duration = true } = options || {};
+  const { debug, duration = true, cues = true } = options || {};
   const prev = toBuffer(prevChunk);
   const next = toBuffer(brokenChunk);
 
@@ -95,13 +108,45 @@ export const fix = (
     const { end } = getMediaTiming(parsedOutput.events, history.durations);
     writeDurationElement(output, header.durationOffset, end);
   }
+  // The SeekHead and Cues of the data are removed (their content is wrong), and the index of the
+  // Clusters goes before the first one (the output can end with an incomplete element, after which
+  // nothing can be added)
+  const mediaStart = header.bytes.length;
+  const { headerChildren, bodyChildren } = getSegmentLayout(parsedOutput);
+  const removed = [...headerChildren, ...bodyChildren].filter(
+    (tag) =>
+      tag.start >= mediaStart && DROPPED_ELEMENTS.has(tag.name) && isComplete(tag, output.length),
+  );
+  const shiftOf = (offset: number): number =>
+    removed.reduce((sum, tag) => (tag.start < offset ? sum + tag.end - tag.start : sum), 0);
+  const cuesElement = cues
+    ? buildCues(
+        parsedOutput.events,
+        output.length,
+        header.segmentDataStart,
+        (tag) => tag.start - shiftOf(tag.start),
+      )
+    : null;
   if (debug) {
     console.info("\nDecoded fixed chunk:");
     displayDecodedElements(parsedOutput.events);
     console.log("");
   }
 
-  return output;
+  if (cuesElement === null && removed.length === 0) {
+    return output;
+  }
+  const parts: Uint8Array[] = [output.subarray(0, mediaStart)];
+  if (cuesElement !== null) {
+    parts.push(cuesElement);
+  }
+  let cursor = mediaStart;
+  for (const tag of removed) {
+    parts.push(output.subarray(cursor, tag.start));
+    cursor = tag.end;
+  }
+  parts.push(output.subarray(cursor));
+  return Buffer.concat(parts);
 };
 
 /**
