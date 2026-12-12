@@ -34,8 +34,8 @@
   "scripts": {
     "typings": "tsc",
     "clean": "rimraf dist/",
-    "build": "npm run clean && npm run typings",
-    "prepack": "npm run build"
+    "build": "pnpm run clean && pnpm run typings",
+    "prepack": "pnpm run build"
   },
   "dependencies": {
     "buffer": "^6.0.3"

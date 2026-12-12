@@ -24,21 +24,25 @@ jobs:
           # This makes Actions fetch all Git history so that Changesets can generate changelogs with the correct commits
           fetch-depth: 0
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
       - uses: actions/setup-node@v7
         with:
           node-version: "lts/*"
+          cache: pnpm
 
       - name: Install Dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Run the build
-        run: npm run build
+        run: pnpm run build
 
       - name: Create release Pull Request or publish to NPM
         id: changesets
         uses: changesets/action@v2
         with:
-          publish-script: npm run release
+          publish-script: pnpm run release
           commit-message: "chore: release"
           pr-title: "Merge to release"
           github-token: ${{ secrets.GITHUB_TOKEN }}

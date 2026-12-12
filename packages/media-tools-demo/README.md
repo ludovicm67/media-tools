@@ -28,9 +28,9 @@ These options offer different trade-offs in terms of data management and resourc
 
 ```sh
 # Install required dependencies
-npm install
+pnpm install
 # Start the demo: client and server
-npm start
+pnpm start
 
 # If you want to support transcriptions, you can start a Whisper instance
 docker compose up -d
