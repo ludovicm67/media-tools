@@ -38,9 +38,71 @@ For MP4, `createFixer` gives cleaner outputs: `fix` has to keep the incomplete e
 
 If the `mediaType` option is not set, it is detected from the first bytes of the first chunk (see `detectMediaType`).
 
+## Streams
+
+The `@ludovicm67/media-tools/stream` entry point provides [WHATWG streams](https://developer.mozilla.org/en-US/docs/Web/API/Streams_API) helpers (available in browsers and in Node.js ≥ 18):
+
+```js
+import { createFixerStream, recorderToStream } from "@ludovicm67/media-tools/stream";
+
+recorderToStream(recorder) // ReadableStream of the raw chunks of the recorder
+  .pipeThrough(createFixerStream()) // each raw chunk becomes a file playable on its own
+  .pipeTo(new WritableStream({ write: (file) => upload(file) }));
+recorder.start(1000);
+```
+
+- `createFixerStream({ mediaType?, debug?, objectMode? })` returns a `TransformStream<Uint8Array, Uint8Array>` built on
+  `createFixer`: write the raw chunks in order, read one playable file per chunk (empty outputs are skipped).
+  With `objectMode: true`, it emits `{ data, index, mediaType }` objects instead, where `index` is the index (from 0) of
+  the raw chunk that completed the file: useful to name or order uploads, and to know the media type that was detected.
+  If the media type can't be detected from the first chunk (or the data is invalid), the stream errors: the pending
+  writes and reads reject, and a piped source is canceled.
+- `recorderToStream(recorder)` returns a `ReadableStream<Uint8Array>` of the data of the `dataavailable` events of a
+  `MediaRecorder` (empty blobs are skipped, the order is kept), that closes after the `stop` event and errors on an
+  `error` event. Call it before `recorder.start()`. Canceling the stream stops listening to the recorder (it does not
+  stop the recorder). A recorder can't be paused: chunks are queued until they are read.
+
+These helpers are in a separate entry point because their typings use the global `ReadableStream` and
+`TransformStream` types, which come from the DOM library or from `@types/node`: the main entry point needs neither of
+them (nor any DOM type). The recorder is typed structurally (`MediaRecorderLike`): a `MediaRecorder` is accepted, but
+the DOM library is not required.
+
+## Merge the chunks of a recording
+
+`merge(chunks, { mediaType?, debug?, onWarning? })` turns the chunks of a single recording into one complete file:
+
+```js
+import { createFixer, merge } from "@ludovicm67/media-tools";
+
+const fixer = createFixer();
+const outputs = rawChunks.map((chunk) => fixer.push(chunk)).filter((output) => output.length > 0);
+
+merge(rawChunks); // the complete recording (the raw chunks are validated and concatenated)
+merge(outputs); // the complete recording again, from the playable files
+```
+
+The chunks are either the raw chunks of the recording, or the outputs of `createFixer` (or of chained `fix` calls,
+starting with the first raw chunk), in order. Empty chunks are ignored.
+
+- **MP4** (`mp4.merge`): the `ftyp` and `moov` boxes of the first chunk, followed by each fragment exactly once. Raw
+  chunks and fixed outputs can be mixed.
+- **WebM** (`webm.merge`): raw chunks are concatenated (they already are the recording). For fixed outputs, the
+  repeated headers and the trailing incomplete elements are dropped and the timestamps are made continuous: every frame
+  is kept exactly once, at its original timestamp when a chunk boundary falls inside a Cluster (the usual case),
+  otherwise at a position estimated from the frame durations (exact for Opus audio, less than a frame off for video).
+- **Ogg**: raw chunks go through `ogg.merge` (validated concatenation). For fixed outputs, the repeated header pages
+  and the pages created by `fix` to carry a packet are dropped, the page sequence numbers are made continuous, and the
+  granule positions (rebased to 0 by `fix`) are shifted back: the merged file has the pages of the original recording.
+  Only the end trimming of the last page can be lost (when it is the only page of an output with a granule position).
+
+For WebM and Ogg, mixing raw chunks and fixed outputs (other than the first chunk, which is both) throws.
+Data dropped because nothing completes it (an incomplete trailing element, page or fragment of the last chunk) is
+reported with `onWarning(message)`. Merging chunks of different recordings throws.
+
 ## Exports
 
 - `createFixer({ mediaType?, debug? })`: create a stateful fixer (see above)
+- `merge(chunks, { mediaType?, debug?, onWarning? })`: merge the chunks of a recording into one file (see above)
 - `fix(prevChunk, brokenChunk, { mediaType?, debug? })`: fix a chunk by using the previous one
 - `detectMediaType(data)`: detect the media type (`"webm"`, `"ogg"` or `"mp4"`) from the first bytes of a file, or `undefined`
 - `MediaTypes`: an enum with the different media types
@@ -48,4 +110,9 @@ If the `mediaType` option is not set, it is detected from the first bytes of the
 - `ogg`: OGG tools ([`@ludovicm67/ogg-tools`](https://www.npmjs.com/package/@ludovicm67/ogg-tools))
 - `webm`: WebM tools ([`@ludovicm67/webm-tools`](https://www.npmjs.com/package/@ludovicm67/webm-tools))
 - `Buffer`: Buffer that works on both Node.js and browsers
-- `utils.blobToArrayBuffer`: a function to convert a Blob to a Buffer
+- `utils.blobToBuffer`: a function to convert a Blob to a Buffer (`utils.blobToArrayBuffer` is a deprecated alias)
+
+From `@ludovicm67/media-tools/stream`:
+
+- `createFixerStream({ mediaType?, debug?, objectMode? })`: a `TransformStream` that fixes each raw chunk (see above)
+- `recorderToStream(recorder)`: a `ReadableStream` of the raw chunks of a `MediaRecorder` (see above)
