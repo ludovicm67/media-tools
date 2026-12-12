@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { decode, fix, recover, type EBMLEvent } from "../dist/index.js";
-import { checkCues, checkOwnDuration } from "./helpers/duration.ts";
-import { chainFix, loadFixture, loadRecording } from "./helpers/webm.ts";
+import { decode, fix, fixDuration, merge, recover, type EBMLEvent } from "../dist/index.js";
+import { checkCues, checkOwnDuration, durationOf } from "./helpers/duration.ts";
+import { chainFix, completeBlocks, loadFixture, loadRecording } from "./helpers/webm.ts";
 
 const cli = fileURLToPath(new URL("../dist/cli/index.js", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "webm-tools-cli-"));
@@ -36,12 +36,65 @@ describe("CLI", () => {
     checkCues(fixed, true);
   });
 
-  test("merge concatenates the chunks", () => {
+  test("merge writes the raw chunks as one file, with its duration and Cues", () => {
     const out = join(dir, "merged.webm");
     const result = run("merge", ...paths, "-o", out);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(readFileSync(out), Buffer.concat(chunks.slice(0, 3)));
+    const merged = readFileSync(out);
+    assert.deepEqual(merged, fixDuration(merge(chunks.slice(0, 3))));
+    // Same frames as the concatenation of the raw chunks
+    assert.deepEqual(completeBlocks(merged), completeBlocks(Buffer.concat(chunks.slice(0, 3))));
+    assert.ok(checkOwnDuration(merged, "merged") !== undefined);
+    checkCues(merged, true);
     assert.equal(result.stdout, "", "nothing is decoded nor displayed without --debug");
+  });
+
+  /** Number of EBML headers (standalone files) in the data. */
+  const ebmlHeaders = (bytes: Uint8Array) =>
+    decode(bytes).decoded.filter(([kind, tag]) => kind === "start" && tag.name === "EBML").length;
+
+  for (const name of ["chromium-audio", "chromium-av", "firefox-audio"]) {
+    test(`merge of the outputs of fix rebuilds the whole ${name} recording`, () => {
+      const recording = loadRecording(name).chunks;
+      const outputDir = join(dir, `${name}-fix-outputs`);
+      mkdirSync(outputDir);
+      const outputs = chainFix(recording);
+      const outputPaths = outputs.map((output, i) => {
+        const path = join(outputDir, `output-${String(i).padStart(3, "0")}.webm`);
+        writeFileSync(path, output);
+        return path;
+      });
+
+      const out = join(dir, `${name}-merged-outputs.webm`);
+      const result = run("merge", ...outputPaths, "-o", out);
+      assert.equal(result.status, 0, result.stderr);
+      const merged = readFileSync(out);
+      assert.deepEqual(merged, fixDuration(merge(outputs)));
+      // One file (the outputs were concatenated with their headers before), with every frame of
+      // the recording exactly once, in order
+      assert.equal(ebmlHeaders(merged), 1);
+      assert.deepEqual(
+        completeBlocks(merged).map(({ key }) => key),
+        completeBlocks(Buffer.concat(recording)).map(({ key }) => key),
+      );
+      const duration = checkOwnDuration(merged, "merged");
+      // The first output is the raw first chunk, without Duration
+      const longestOutput = Math.max(...outputs.slice(1).map((output) => durationOf(output) ?? 0));
+      assert.ok(
+        duration !== undefined && duration > longestOutput,
+        "the duration of the whole recording",
+      );
+      checkCues(merged, true);
+    });
+  }
+
+  test("merge refuses to mix raw chunks and outputs of fix", () => {
+    const fixed = join(dir, "fixed-for-mix.webm");
+    writeFileSync(fixed, fix(chunks[0], chunks[1]));
+    const result = run("merge", paths[0], fixed, paths[2], "-o", join(dir, "mixed.webm"));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^Error: /);
+    assert.doesNotMatch(result.stderr, /\n\s+at /, "no stack trace");
   });
 
   test("display prints the elements", () => {
@@ -259,7 +312,7 @@ describe("CLI: general", () => {
     assert.match(result.stdout, /^Debug mode enabled\n> First chunk path: /);
     assert.match(result.stdout, /Decoded merged chunk/);
     assert.ok(result.stdout.includes(`Writing merged file to file: '${out}'`));
-    assert.deepEqual(readFileSync(out), Buffer.concat(chunks.slice(0, 3)));
+    assert.deepEqual(readFileSync(out), fixDuration(merge(chunks.slice(0, 3))));
   });
 
   test("merge reports missing files", () => {
