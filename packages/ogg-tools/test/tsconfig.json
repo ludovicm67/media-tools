@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.test.json",
+  "compilerOptions": {
+    // `scripts/browser-playback.ts` and `fixtures/generate-fixtures.ts` run
+    // code in a browser through Playwright's `page.evaluate`.
+    "lib": ["ES2024", "DOM"]
+  },
+  "include": ["**/*.ts"]
+}

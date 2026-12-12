@@ -38,6 +38,15 @@ pnpm lint         # lint all files
 
 A pre-commit hook (husky + lint-staged) formats and lints the staged files.
 
+The sources, the tests and the demo are type-checked with TypeScript (the tests import the built packages, so build first):
+
+```sh
+pnpm run build
+pnpm typecheck
+```
+
+Test files are only allowed to use erasable TypeScript syntax (`erasableSyntaxOnly`), since Node.js runs them by stripping the types.
+
 ## Tests
 
 ```sh
@@ -55,7 +64,13 @@ pnpm --filter @ludovicm67/webm-tools test
 node --test "test/**/*.test.ts"
 ```
 
-They include unit tests built from crafted data, property tests that split real recordings at many offsets and check that no frame is lost or duplicated, and robustness tests with malformed and random inputs.
+To also measure the coverage of the built library code (CI fails if it drops below the thresholds set in each package's `test:coverage` script):
+
+```sh
+pnpm test:coverage
+```
+
+The tests include unit tests built from crafted data, property tests that split real recordings at many offsets and check that no frame is lost or duplicated, and robustness tests with malformed and random inputs.
 Some tests use `ffprobe`/`mkvinfo` to validate outputs when they are installed, and are skipped otherwise.
 
 ### Fixtures
@@ -103,4 +118,5 @@ Merging that pull request publishes the packages to npm, using [trusted publishi
 
 ## Continuous integration
 
-The `Run Tests` workflow runs the linter and formatter checks, the library tests, a build check, and the end-to-end tests: one job per browser/format project, in parallel.
+The `Run Tests` workflow runs the linter and formatter checks, the type-checks, the library tests with coverage (summarized in the job summary), a build check, and the end-to-end tests: one job per browser/format project, in parallel, with cached Playwright browsers.
+It runs for every pushed branch and for pull requests from forks. Actions are pinned by commit SHA, and Dependabot keeps them up to date.

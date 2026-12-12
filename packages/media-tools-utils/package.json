@@ -36,7 +36,8 @@
     "typings": "tsc",
     "clean": "rimraf dist/",
     "build": "pnpm run clean && pnpm run typings",
-    "prepack": "pnpm run build"
+    "prepack": "pnpm run build",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "buffer": "^6.0.3"
@@ -45,8 +46,5 @@
     "@types/node": "^26.6.11",
     "rimraf": "^6.1.4",
     "typescript": "^7.0.2"
-  },
-  "engines": {
-    "node": ">=22.12.0"
   }
 }

@@ -1,0 +1,8 @@
+{
+  "extends": "../tsconfig.node.json",
+  "compilerOptions": {
+    // The callbacks given to `page.evaluate` run in the browser.
+    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+  },
+  "include": ["**/*.js"]
+}

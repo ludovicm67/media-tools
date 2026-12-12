@@ -39,7 +39,9 @@
     "clean": "rimraf dist/",
     "build": "pnpm run clean && pnpm run typings",
     "prepack": "pnpm run build",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"dist/**\" --test-coverage-lines=94 --test-coverage-branches=93 --test-coverage-functions=98 \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc -p test"
   },
   "dependencies": {
     "@ludovicm67/media-tools-utils": "workspace:^",
@@ -49,8 +51,5 @@
     "@types/node": "^26.6.11",
     "rimraf": "^6.1.4",
     "typescript": "^7.0.2"
-  },
-  "engines": {
-    "node": ">=22.12.0"
   }
 }
