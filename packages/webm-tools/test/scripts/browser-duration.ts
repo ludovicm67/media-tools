@@ -6,7 +6,16 @@
  * This script is NOT run in CI (it needs the Playwright browsers). Run it manually, after a build:
  *
  *     pnpm --filter @ludovicm67/webm-tools run build
- *     node packages/webm-tools/test/scripts/browser-duration.ts [--record <seconds>] [--json <file>]
+ *     node packages/webm-tools/test/scripts/browser-duration.ts [options]
+ *
+ * Options:
+ * - `--record <seconds>`: duration of the extra Chromium recording (default: 30, 0 to skip);
+ * - `--recording-file <file>`: save that recording to this file, or load it if the file exists
+ *   (to run the browsers in parallel on the same recording);
+ * - `--browsers <list>`: comma-separated list of browsers (default: `chromium,firefox,webkit`);
+ * - `--only <regex>`: only the variants whose "<input> <variant>" matches;
+ * - `--json <file>`: write all the results (with the details of each file) to a JSON file;
+ * - `--verbose`: print the result of each file.
  *
  * Requirements: Playwright's Chromium, Firefox and WebKit
  * (`pnpm --filter @ludovicm67/media-tools-demo exec playwright install chromium firefox webkit`);
@@ -19,17 +28,19 @@
  * Variants, for each input:
  * - `raw`: the whole recording as MediaRecorder produced it (`new Blob(chunks)`);
  * - `fixDuration (no cues)`: `fixDuration(file, { cues: false })`: Duration, known sizes;
- * - `fixDuration`: `fixDuration(file)`: Duration, known sizes, Cues and SeekHead;
+ * - `fixDuration`: `fixDuration(file)`: Duration, known sizes and Cues;
  * - `fixDuration, unknown Segment size`: same, with the Segment size set back to "unknown";
- * - `fix() chain, no duration`: every output of `prev = fix(prev, next, { duration: false })`;
- * - `fix() chain`: every output of `prev = fix(prev, next)` (Duration written by default).
+ * - `fix() chain, no duration, no cues`: every output of
+ *   `prev = fix(prev, next, { duration: false, cues: false })` (what `fix` did before);
+ * - `fix() chain, no cues`: same, with `{ cues: false }` (Duration only);
+ * - `fix() chain`: every output of `prev = fix(prev, next)` (Duration and Cues, the default).
  *
  * Each file is loaded in an `<audio>` element from a blob: URL, and from an HTTP server that
  * supports range requests. The script reports the `duration` (after `loadedmetadata`), the
  * `seekable` ranges, and whether seeking to 60% of the expected duration works (`seeked` fired,
  * `currentTime` is where it was set, and playback goes on from there).
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
@@ -44,6 +55,7 @@ const { values: args } = parseArgs({
     record: { type: "string", default: "30" },
     json: { type: "string" },
     only: { type: "string" },
+    "recording-file": { type: "string" },
     verbose: { type: "boolean", default: false },
     browsers: { type: "string", default: "chromium,firefox,webkit" },
   },
@@ -235,14 +247,17 @@ const unknownSegmentSize = (bytes: Uint8Array): Uint8Array => {
  * Chain `fix` over the chunks.
  *
  * @param chunks Chunks.
- * @param duration Write the duration.
+ * @param options Options of `fix`.
  * @returns The outputs of `fix` (the first chunk is not included).
  */
-const chain = (chunks: Uint8Array[], duration: boolean): Uint8Array[] => {
+const chain = (
+  chunks: Uint8Array[],
+  options: { duration?: boolean; cues?: boolean },
+): Uint8Array[] => {
   const outputs: Uint8Array[] = [];
   let prev = chunks[0];
   for (const chunk of chunks.slice(1)) {
-    prev = fix(prev, chunk, { duration });
+    prev = fix(prev, chunk, options);
     outputs.push(prev);
   }
   return outputs;
@@ -272,7 +287,18 @@ const inputs: Array<{ name: string; chunks: Uint8Array[] }> = [
   "firefox-audio",
 ].map((name) => ({ name, chunks: loadChunks(name) }));
 
-if (recordSeconds > 0) {
+const recordingFile = args["recording-file"];
+if (recordingFile !== undefined && existsSync(recordingFile)) {
+  // A recording saved by a previous run
+  const saved = JSON.parse(readFileSync(recordingFile, "utf8")) as {
+    name: string;
+    chunks: string[];
+  };
+  inputs.push({
+    name: saved.name,
+    chunks: saved.chunks.map((b) => new Uint8Array(Buffer.from(b, "base64"))),
+  });
+} else if (recordSeconds > 0) {
   const browser = await chromium.launch({
     args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
   });
@@ -285,10 +311,11 @@ if (recordSeconds > 0) {
     recordSeconds * 1000,
   );
   await browser.close();
-  inputs.push({
-    name: `chromium-audio-${recordSeconds}s`,
-    chunks: base64.map((b) => new Uint8Array(Buffer.from(b, "base64"))),
-  });
+  const name = `chromium-audio-${recordSeconds}s`;
+  inputs.push({ name, chunks: base64.map((b) => new Uint8Array(Buffer.from(b, "base64"))) });
+  if (recordingFile !== undefined) {
+    writeFileSync(recordingFile, JSON.stringify({ name, chunks: base64 }));
+  }
 }
 
 interface Variant {
@@ -308,8 +335,13 @@ const variants: Variant[] = inputs.flatMap(({ name, chunks }) => {
       variant: "fixDuration, unknown Segment size",
       files: [unknownSegmentSize(fixDuration(whole))],
     },
-    { input: name, variant: "fix() chain, no duration", files: chain(chunks, false) },
-    { input: name, variant: "fix() chain", files: chain(chunks, true) },
+    {
+      input: name,
+      variant: "fix() chain, no duration, no cues",
+      files: chain(chunks, { duration: false, cues: false }),
+    },
+    { input: name, variant: "fix() chain, no cues", files: chain(chunks, { cues: false }) },
+    { input: name, variant: "fix() chain", files: chain(chunks, {}) },
   ];
 });
 

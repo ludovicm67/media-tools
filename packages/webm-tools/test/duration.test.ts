@@ -98,7 +98,6 @@ interface Structure {
   infoChildren: TagObject[];
   durations: TagObject[];
   clusters: TagObject[];
-  seeks: Array<{ id: number; position: number }>;
   cuePoints: Array<{ time: number; track: number; position: number }>;
 }
 
@@ -117,17 +116,13 @@ const structure = (bytes: Uint8Array): Structure => {
     infoChildren: [],
     durations: [],
     clusters: [],
-    seeks: [],
     cuePoints: [],
   };
-  let seek: { id: number; position: number } | null = null;
   let cuePoint: { time: number; track: number; position: number } | null = null;
   for (const [kind, tag] of decoded) {
     if (kind === "end") {
       stack.pop();
-      if (tag.name === "Seek" && seek !== null) {
-        result.seeks.push(seek);
-      } else if (tag.name === "CuePoint" && cuePoint !== null) {
+      if (tag.name === "CuePoint" && cuePoint !== null) {
         result.cuePoints.push(cuePoint);
       }
       continue;
@@ -150,17 +145,6 @@ const structure = (bytes: Uint8Array): Structure => {
     switch (tag.name) {
       case "Duration":
         result.durations.push(tag);
-        break;
-      case "Seek":
-        seek = { id: 0, position: -1 };
-        break;
-      case "SeekID":
-        (seek as { id: number }).id = Number(
-          BigInt(`0x${Buffer.from(tag.data ?? []).toString("hex")}`),
-        );
-        break;
-      case "SeekPosition":
-        (seek as { position: number }).position = Number(tag.value);
         break;
       case "CuePoint":
         cuePoint = { time: -1, track: -1, position: -1 };
@@ -241,7 +225,116 @@ const expectedEnd = (
 };
 
 /**
- * Check the Duration of the outputs of chained `fix` calls over chunks of a recording.
+ * Get the number and type of the tracks.
+ *
+ * @param bytes Data.
+ * @returns Tracks, in order.
+ */
+const trackTypes = (bytes: Uint8Array): Array<{ number: number; type: number }> => {
+  const tracks: Array<{ number: number; type: number }> = [];
+  for (const [kind, tag] of decode(bytes).decoded) {
+    if (tag.name === "TrackEntry" && kind === "start") {
+      tracks.push({ number: -1, type: -1 });
+    } else if (tag.name === "TrackNumber") {
+      tracks[tracks.length - 1].number = Number(tag.value);
+    } else if (tag.name === "TrackType") {
+      tracks[tracks.length - 1].type = Number(tag.value);
+    }
+  }
+  return tracks;
+};
+
+/**
+ * Whether data is cut in the middle of an element (other than the Segment, whose real size can be
+ * written).
+ *
+ * @param bytes Data.
+ * @returns `true` if an element is cut.
+ */
+const isCut = (bytes: Uint8Array): boolean =>
+  decode(bytes).lastStartBuffer.length > 0 ||
+  structure(bytes).clusters.some((tag) => !tag.unknownSize && tag.end > bytes.length);
+
+/**
+ * Check the Cues of data: one CuePoint per Cluster that has a (complete) keyframe of the cue track
+ * (the first video track, else the first track; every frame of an audio track counts), with the
+ * time of that keyframe and the exact position of the Cluster; the Cues come right before the
+ * first Cluster, with fixed-size values; there is no SeekHead.
+ *
+ * @param data Data.
+ * @param expected Whether Cues are expected (if there is a Cluster to index).
+ */
+const checkCues = (data: Uint8Array, expected: boolean): void => {
+  // A trailing incomplete Cues element (of the original data) is kept as is: it is completed in
+  // the next output of `fix`
+  const last = structure(data).children.at(-1);
+  const bytes =
+    last?.name === "Cues" && last.end > data.length ? data.subarray(0, last.start) : data;
+  const s = structure(bytes);
+  const segmentDataStart = s.segment.dataStart ?? -1;
+  assert.ok(!s.children.some((tag) => tag.name === "SeekHead"), "no SeekHead");
+  const cuesElements = s.children.filter((tag) => tag.name === "Cues");
+  if (!expected) {
+    assert.deepEqual(cuesElements, [], "no Cues");
+    return;
+  }
+  const tracks = trackTypes(bytes);
+  const cueTrack = tracks.find(({ type }) => type === 1) ?? tracks[0];
+  const expectedCues = s.clusters.flatMap((tag) => {
+    // A Cluster can be decoded on its own
+    let timecode = 0;
+    let group: { block: TagObject | null; reference: boolean } | null = null;
+    const blocks: Array<{ block: TagObject; keyframe: boolean }> = [];
+    for (const [kind, child] of decode(bytes.subarray(tag.start, tag.end)).decoded) {
+      if (child.name === "Timecode") {
+        timecode = Number(child.value);
+      } else if (child.name === "SimpleBlock") {
+        blocks.push({ block: child, keyframe: child.keyframe === true });
+      } else if (child.name === "BlockGroup" && kind === "start") {
+        group = { block: null, reference: false };
+      } else if (child.name === "BlockGroup" && kind === "end" && group?.block) {
+        if (!child.incomplete) {
+          blocks.push({ block: group.block, keyframe: !group.reference });
+        }
+      } else if (child.name === "Block" && group !== null) {
+        group.block = child;
+      } else if (child.name === "ReferenceBlock" && group !== null) {
+        group.reference = true;
+      }
+    }
+    const first = blocks.find(
+      ({ block, keyframe }) =>
+        block.track === cueTrack.number &&
+        typeof block.value === "number" &&
+        (keyframe || cueTrack.type !== 1),
+    );
+    return first === undefined
+      ? []
+      : [
+          {
+            time: Math.max(0, timecode + Number(first.block.value)),
+            track: cueTrack.number,
+            position: tag.start - segmentDataStart,
+          },
+        ];
+  });
+  assert.deepEqual(s.cuePoints, expectedCues, "Cues");
+  if (expectedCues.length === 0) {
+    assert.deepEqual(cuesElements, [], "no Cues without a Cluster to index");
+    return;
+  }
+  assert.equal(cuesElements.length, 1);
+  const firstCluster = s.children.findIndex((tag) => tag.name === "Cluster");
+  assert.equal(s.children[firstCluster - 1], cuesElements[0], "the Cues are before the Clusters");
+  for (const [kind, tag] of decode(bytes).decoded) {
+    if (kind === "tag" && ["CueTime", "CueTrack", "CueClusterPosition"].includes(tag.name)) {
+      assert.equal(tag.dataSize, 8, `${tag.name} is written on 8 bytes`);
+    }
+  }
+};
+
+/**
+ * Check the Duration and the Cues of the outputs of chained `fix` calls over chunks of a recording.
  *
  * @param original The recording.
  * @param chunks Its chunks.
@@ -259,9 +352,23 @@ const checkChainDurations = (
     if (index > 0) {
       const expected = blocks.length > 0 ? expectedEnd(blocks, originalBlocks, seen) : null;
       checkDuration(durationOf(output), blocks, expected ?? { end: 0, lastAbs: 0 }, tolerance);
+      checkCues(output, true);
     }
     seen += blocks.length;
   }
+};
+
+/**
+ * Remove the Cues element of data.
+ *
+ * @param bytes Data.
+ * @returns The data without its Cues element.
+ */
+const withoutCues = (bytes: Uint8Array): Buffer => {
+  const cues = structure(bytes).children.find((tag) => tag.name === "Cues");
+  return cues === undefined
+    ? Buffer.from(bytes)
+    : Buffer.concat([bytes.subarray(0, cues.start), bytes.subarray(cues.end)]);
 };
 
 /**
@@ -284,14 +391,20 @@ describe("fix() writes the duration of its outputs", () => {
       checkChainDurations(file, chunks, toleranceOf(name));
     });
 
-    test(`${name}: only the Info element changes (duration: false gives the same media data)`, () => {
+    test(`${name}: only the Info and Cues elements change (the media data is the same)`, () => {
       let prev = chunks[0];
       let prevWithout = chunks[0];
       const originalInfo = structure(file).infoChildren.filter((tag) => tag.name !== "Duration");
       for (const chunk of chunks.slice(1)) {
         const output = fix(prev, chunk);
-        const outputWithout = fix(prevWithout, chunk, { duration: false });
-        assert.deepEqual(withoutInfo(output), withoutInfo(outputWithout));
+        const outputWithout = fix(prevWithout, chunk, { duration: false, cues: false });
+        // The Cues are added before the first Cluster, the Duration in the Info element
+        assert.deepEqual(withoutInfo(withoutCues(output)), withoutInfo(outputWithout));
+        assert.deepEqual(
+          withoutCues(output),
+          Buffer.from(fix(prev, chunk, { cues: false })),
+          "the Cues are the only difference with cues: false",
+        );
         // The Info element keeps its other children, in the same order
         const infoChildren = structure(output).infoChildren;
         assert.deepEqual(
@@ -501,37 +614,6 @@ describe("duration of the last frame", () => {
 });
 
 /**
- * Get the number and type of the tracks.
- *
- * @param bytes Data.
- * @returns Tracks, in order.
- */
-const trackTypes = (bytes: Uint8Array): Array<{ number: number; type: number }> => {
-  const tracks: Array<{ number: number; type: number }> = [];
-  for (const [kind, tag] of decode(bytes).decoded) {
-    if (tag.name === "TrackEntry" && kind === "start") {
-      tracks.push({ number: -1, type: -1 });
-    } else if (tag.name === "TrackNumber") {
-      tracks[tracks.length - 1].number = Number(tag.value);
-    } else if (tag.name === "TrackType") {
-      tracks[tracks.length - 1].type = Number(tag.value);
-    }
-  }
-  return tracks;
-};
-
-/**
- * Whether data is cut in the middle of an element (other than the Segment, whose real size can be
- * written).
- *
- * @param bytes Data.
- * @returns `true` if an element is cut.
- */
-const isCut = (bytes: Uint8Array): boolean =>
-  decode(bytes).lastStartBuffer.length > 0 ||
-  structure(bytes).clusters.some((tag) => !tag.unknownSize && tag.end > bytes.length);
-
-/**
  * Check the result of `fixDuration` on a complete file.
  *
  * @param input Input.
@@ -557,56 +639,7 @@ const checkCompleteFile = (input: Uint8Array, output: Uint8Array, cues: boolean)
     s.clusters.map((tag) => Buffer.from(output.subarray(tag.dataStart, tag.end))),
     structure(input).clusters.map((tag) => Buffer.from(input.subarray(tag.dataStart, tag.end))),
   );
-  if (!cues) {
-    assert.equal(s.cuePoints.length, 0);
-    assert.ok(!s.children.some((tag) => tag.name === "SeekHead" || tag.name === "Cues"));
-    return;
-  }
-
-  // The Cues: one CuePoint per Cluster that has a keyframe of the cue track (the first video
-  // track, else the first track), pointing exactly at the start of the Cluster
-  const tracks = trackTypes(output);
-  const cueTrack = tracks.find(({ type }) => type === 1) ?? tracks[0];
-  const expectedCues = s.clusters.flatMap((tag) => {
-    // A Cluster with a known size can be decoded on its own
-    let timecode = 0;
-    for (const [, child] of decode(output.subarray(tag.start, tag.end)).decoded) {
-      if (child.name === "Timecode") {
-        timecode = Number(child.value);
-      }
-      const keyframe = child.name === "Block" || child.keyframe === true || cueTrack.type !== 1;
-      if (
-        (child.name === "SimpleBlock" || child.name === "Block") &&
-        child.track === cueTrack.number &&
-        keyframe
-      ) {
-        const time = timecode + Number(child.value);
-        return [{ time, track: cueTrack.number, position: tag.start - segmentDataStart }];
-      }
-    }
-    return [];
-  });
-  assert.ok(expectedCues.length > 0);
-  assert.deepEqual(s.cuePoints, expectedCues);
-  for (const { position } of s.cuePoints) {
-    const target = s.clusters.find((tag) => tag.start === segmentDataStart + position);
-    assert.ok(target, "the CueClusterPosition is the start of a Cluster");
-  }
-  // The Cues are the last element of the Segment
-  assert.equal(s.children[s.children.length - 1].name, "Cues");
-
-  // The SeekHead is the first element of the Segment, and points to the right elements
-  assert.equal(s.children[0].name, "SeekHead");
-  const seekIds = s.seeks.map(({ id }) => id);
-  assert.deepEqual(
-    seekIds.filter((id) => id === ID.Info || id === ID.Tracks || id === ID.Cues),
-    [ID.Info, ID.Tracks, ID.Cues],
-  );
-  for (const { id, position } of s.seeks) {
-    const target = s.children.find((tag) => tag.start === segmentDataStart + position);
-    assert.ok(target, `the SeekPosition of 0x${id.toString(16)} is the start of an element`);
-    assert.equal(target.tag, id);
-  }
+  checkCues(output, cues);
 };
 
 describe("fixDuration()", () => {
@@ -627,7 +660,7 @@ describe("fixDuration()", () => {
       }
     });
 
-    test(`${name}: known sizes, Cues and SeekHead`, () => {
+    test(`${name}: known sizes and Cues`, () => {
       checkCompleteFile(input, fixDuration(input), true);
       checkCompleteFile(input, fixDuration(input, { cues: false }), false);
     });
@@ -646,7 +679,7 @@ describe("fixDuration()", () => {
     });
 
     test(
-      `${name}: truncated files keep an unknown Segment size, and get no Cues`,
+      `${name}: truncated files keep an unknown Segment size, and get Cues`,
       { timeout: 60_000 },
       () => {
         const headerLength = decode(input).headerBuffer.length;
@@ -659,12 +692,7 @@ describe("fixDuration()", () => {
           assert.deepEqual(completeBlocks(output), blocks, `length ${length}`);
           if (isCut(truncated)) {
             assert.equal(s.segment.unknownSize, true, `length ${length}: unknown Segment size`);
-            // No Cues (but the original ones, if they are the trailing incomplete element)
-            const cues = s.children.filter((tag) => tag.name === "Cues");
-            assert.ok(
-              cues.every((tag) => tag.end > output.length),
-              `length ${length}: no Cues`,
-            );
+            checkCues(output, true);
             assert.ok(isCut(output), `length ${length}: the output is cut at the same place`);
             assert.deepEqual(
               decode(output).lastStartBuffer,
@@ -709,16 +737,13 @@ describe("fixDuration()", () => {
       "Cues",
     ]);
     assert.deepEqual(names(output), [
-      "SeekHead",
       "Void",
       "Info",
       "Tracks",
       "Tags",
-      ...structure(input).clusters.map(() => "Cluster"),
       "Cues",
+      ...structure(input).clusters.map(() => "Cluster"),
     ]);
-    // Tags is indexed too
-    assert.ok(structure(output).seeks.some(({ id }) => id === ID.Tags));
   });
 
   test("Cues of a video track: the first keyframe of each Cluster (BlockGroups too)", () => {
@@ -757,7 +782,7 @@ describe("fixDuration()", () => {
           // 1-byte unknown size: a size above 126 can't be written in place
           el(
             ID.Cluster,
-            [uint(ID.Timecode, 0), simpleBlock(1, 0, [8, ...new Array(130).fill(0)])],
+            [uint(ID.Timecode, 0), simpleBlock(1, 0, [8, ...Array.from({ length: 130 }, () => 0)])],
             {
               unknown: true,
               sizeLength: 1,
@@ -870,7 +895,7 @@ describe("Duration and Cues with external tools (when they are installed)", () =
     return outputs.map(({ kind, bytes }) => {
       const path = join(dir, `${name}-${kind}.webm`);
       writeFileSync(path, bytes);
-      return { path, bytes, cues: kind === "fixDuration" };
+      return { path, bytes, cues: kind !== "fixDuration-nocues" };
     });
   });
 
@@ -898,6 +923,9 @@ describe("Duration and Cues with external tools (when they are installed)", () =
       for (const { path, bytes, cues } of files.filter((file) => file.cues)) {
         assert.ok(cues);
         const { cuePoints } = structure(bytes);
+        if (cuePoints.length < 2) {
+          continue;
+        }
         const target = cuePoints[Math.floor(cuePoints.length / 2)].time / 1000 + 0.05;
         const pts = Number(
           ffprobe(
@@ -918,7 +946,7 @@ describe("Duration and Cues with external tools (when they are installed)", () =
   );
 
   test(
-    "mkvinfo reads the Duration, the SeekHead and the Cues",
+    "mkvinfo reads the Duration and the Cues",
     { skip: !hasMkvinfo && "mkvinfo is not installed" },
     () => {
       for (const { path, bytes, cues } of files) {
@@ -941,7 +969,6 @@ describe("Duration and Cues with external tools (when they are installed)", () =
             positions,
             structure(bytes).cuePoints.map(({ position }) => position),
           );
-          assert.match(result.stdout, /Seek ID: 0x1c 0x53 0xbb 0x6b \(KaxCues\)/, path);
         }
       }
     },
