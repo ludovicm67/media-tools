@@ -89,6 +89,41 @@ pages) is not supported: it throws instead of producing a chained file.
 To merge the outputs of `fix`, use `merge` from
 [`@ludovicm67/media-tools`](https://www.npmjs.com/package/@ludovicm67/media-tools), which accepts both.
 
+## Recovering a chunk without the first one
+
+If the first chunk of a recording is lost, `fix` can not be used, but `recover` can still save
+what can be saved from a later chunk:
+
+```js
+import { recover } from "@ludovicm67/ogg-tools";
+
+const { data, report } = recover(chunk, { hints, header, debug });
+```
+
+- The chunk is resynchronized on its first valid page (the bytes before it and invalid pages are
+  skipped), an incomplete packet at the start or the end is dropped, and the pages are renumbered,
+  with rebased granule positions and new CRCs.
+- The `OpusHead` and `OpusTags` header pages are taken from the chunk if it has them, else from
+  the `header` option (a "header donor": the first chunk of another recording made with the same
+  browser and settings; its serial number is rewritten), else synthesized. A synthesized header
+  needs valid Opus packets (RFC 6716 framing): the number of channels is read from the packets
+  (stereo flag), the rest comes from `hints` (`channels`, `preSkip`, `inputSampleRate`,
+  `outputGain`, `vendor`) or defaults.
+- `report` tells where the header comes from, what was inferred (from the data) or guessed
+  (defaults or hints), the skipped and invalid bytes, the number of recovered and dropped
+  packets, the duration, the warnings, and a `confidence` (`high`, `medium` or `low`).
+
+`recover` throws an `Error` when nothing can be recovered (no valid page with a complete packet,
+or packets that are not Opus without a header).
+
+Limits:
+
+- The audio before the first page that starts with a complete packet is lost.
+- A synthesized pre-skip is a guess (312 samples by default, like Firefox): a wrong value only
+  trims a few milliseconds more or less at the start. The input sample rate is informative.
+- Only Opus streams can get a synthesized header; with several logical streams, only the one with
+  the most pages is kept.
+
 ## Parsing
 
 `parse(buffer)` returns:

@@ -912,3 +912,12 @@ export const merge = (chunks: readonly Uint8Array[]): Buffer => {
 };
 
 export { utils, Buffer };
+export {
+  recover,
+  type DroppedTrack,
+  type RecoverHints,
+  type RecoverOptions,
+  type RecoverReport,
+  type RecoverResult,
+  type RecoveredTrack,
+} from "./lib/recover.js";
