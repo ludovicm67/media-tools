@@ -142,6 +142,8 @@ export interface SegmentLayout {
   segment: TagObject | null;
   /** The children of the Segment before the first Cluster. */
   headerChildren: TagObject[];
+  /** The first Info element (before the first Cluster). */
+  info: TagObject | null;
   /** The children of the first Info element. */
   infoChildren: TagObject[];
   /** The children of the Segment from the first Cluster on. */
@@ -159,11 +161,11 @@ export const getSegmentLayout = (parsed: ParseResult): SegmentLayout => {
     ebml: null,
     segment: null,
     headerChildren: [],
+    info: null,
     infoChildren: [],
     bodyChildren: [],
   };
   const stack: TagObject[] = [];
-  let info: TagObject | null = null;
   let inBody = false;
   for (const [kind, tag] of parsed.events) {
     if (kind === "end") {
@@ -183,11 +185,11 @@ export const getSegmentLayout = (parsed: ParseResult): SegmentLayout => {
         layout.bodyChildren.push(tag);
       } else {
         layout.headerChildren.push(tag);
-        if (tag.name === "Info" && info === null) {
-          info = tag;
+        if (tag.name === "Info" && layout.info === null) {
+          layout.info = tag;
         }
       }
-    } else if (parent === info && info !== null) {
+    } else if (parent === layout.info && layout.info !== null) {
       layout.infoChildren.push(tag);
     }
     if (kind === "start") {
@@ -216,14 +218,18 @@ const DROPPED_INFO_ELEMENTS = new Set(["Duration", "CRC-32", "Void"]);
  *
  * @param buffer Data.
  * @param children Children of the original Info element.
- * @returns The Info element, and the offset of its Duration element.
+ * @returns The Info element, and the offset of its Duration element, or `null` if a child of the
+ * Info element has an unknown size or is incomplete (the Info element is then kept as it is).
  */
 export const buildInfo = (
   buffer: Buffer,
   children: TagObject[],
-): { bytes: Buffer; durationOffset: number } => {
+): { bytes: Buffer; durationOffset: number } | null => {
+  if (children.some((tag) => tag.unknownSize || !isComplete(tag, buffer.length))) {
+    return null;
+  }
   const parts = children
-    .filter((tag) => isComplete(tag, buffer.length) && !DROPPED_INFO_ELEMENTS.has(tag.name))
+    .filter((tag) => !DROPPED_INFO_ELEMENTS.has(tag.name))
     .map((tag) => buffer.subarray(tag.start, tag.end));
   const placeholder = Buffer.alloc(DURATION_ELEMENT_SIZE);
   writeDurationElement(placeholder, 0, null);
@@ -265,7 +271,7 @@ export const buildHeader = (
   subject = "The previous chunk",
 ): Header => {
   const { buffer } = parsed;
-  const { ebml, segment, headerChildren, infoChildren } = getSegmentLayout(parsed);
+  const { ebml, segment, headerChildren, info, infoChildren } = getSegmentLayout(parsed);
   const children = headerChildren.filter(
     (tag) => isComplete(tag, buffer.length) && !DROPPED_ELEMENTS.has(tag.name),
   );
@@ -289,10 +295,13 @@ export const buildHeader = (
   let durationOffset: number | null = null;
   for (const tag of children) {
     let bytes: Uint8Array = buffer.subarray(tag.start, tag.end);
-    if (withDuration && tag.name === "Info" && durationOffset === null) {
-      const info = buildInfo(buffer, infoChildren);
-      bytes = info.bytes;
-      durationOffset = length + info.durationOffset;
+    // Only the first Info element gets a Duration
+    if (withDuration && tag === info) {
+      const built = buildInfo(buffer, infoChildren);
+      if (built !== null) {
+        bytes = built.bytes;
+        durationOffset = length + built.durationOffset;
+      }
     }
     parts.push(bytes);
     length += bytes.length;

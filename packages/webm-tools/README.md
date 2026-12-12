@@ -118,6 +118,35 @@ Checked with `test/scripts/browser-duration.ts` (Playwright: Chromium, Firefox a
 loads files in an `<audio>` element and reports their `duration`, their `seekable` ranges and
 whether seeking and playing from there works. See [the results](#browser-results).
 
+<a id="browser-results"></a>Results (Playwright 1.66 browsers, files loaded from a blob URL and
+over HTTP with range requests; "duration / seek", ✓ when it works for every file):
+
+| Recording            | Files                                                    | Chromium | Firefox | WebKit |
+| -------------------- | -------------------------------------------------------- | -------- | ------- | ------ |
+| Chromium audio       | raw recording                                            | ✗ / ✓    | ✓ / ✓   | ✗ / ✓  |
+| Chromium audio       | `fixDuration` (with or without Cues), outputs of `fix`   | ✓ / ✓    | ✓ / ✓   | ✓ / ✓  |
+| Chromium audio       | outputs of `fix` with `{ duration: false, cues: false }` | ✗ / ✓    | ✓ / ✓   | ✗ / ✓  |
+| Chromium audio+video | raw recording                                            | ✗ / ✓    | ✓ / ✓   | ✗ / ✓  |
+| Chromium audio+video | `fixDuration` (with or without Cues)                     | ✓ / ✓    | ✓ / ✓   | ✓ / ✓  |
+| Chromium audio+video | outputs of `fix`                                         | ✓ / ✗    | ✓ / ✓   | ✓ / ✗  |
+| Chromium audio+video | outputs of `fix` with `{ duration: false, cues: false }` | ✗ / ✗    | ✓ / ✓   | ✗ / ✗  |
+| Firefox audio        | raw recording (Duration 0)                               | ✗ / ✗    | ✗ / ✗   | ✗ / ✓  |
+| Firefox audio        | `fixDuration`                                            | ✓ / ✓    | ✓ / ✓   | ✓ / ✓  |
+| Firefox audio        | `fixDuration` with `{ cues: false }`                     | ✓ / ✗    | ✓ / ✓   | ✓ / ✓  |
+| Firefox audio        | outputs of `fix`                                         | ✓ / ✗ \* | ✓ / ✓   | ✓ / ✓  |
+| Firefox audio        | outputs of `fix` with `{ cues: false }`                  | ✓ / ✗    | ✓ / ✓   | ✓ / ✓  |
+| Firefox audio        | outputs of `fix` with `{ duration: false, cues: false }` | ✗ / ✗    | ✓ / ✓   | ✗ / ✓  |
+
+The Duration works in the three browsers; Chromium and WebKit show `Infinity` (or `NaN`) without
+it, and Firefox writes a Duration of 0. Chromium needs the Cues to seek in Firefox recordings
+(their blocks are not flagged as keyframes). Known limits, with or without the Duration:
+
+- the outputs of `fix` for a video recording start in the middle of a group of pictures (the
+  only keyframe of the chunk is in an earlier output), and Chromium and WebKit can not seek in
+  them (`fixDuration` on the whole recording is seekable);
+- \* Chromium seeks in 4 of the 22 short outputs of `fix` of the Firefox recording: those made of
+  a single Cluster are not seekable inside it.
+
 ## Merging chunks with `merge`
 
 `merge(chunks, options?)` turns the chunks of a single recording into one complete file (a `Buffer`):
@@ -129,12 +158,14 @@ const file = merge(chunks); // the raw chunks, or the outputs of `fix`, in order
 ```
 
 - **Raw chunks** (as emitted by `MediaRecorder`): their concatenation already is the complete recording, so they are
-  concatenated, after checking that the result starts with a complete header and that it can be decoded.
+  concatenated, after checking that the result starts with a complete header and that it can be decoded. The result
+  is the recording as it was written, without Duration nor Cues: use `fixDuration(merge(chunks))` to add them.
 - **Outputs of `fix`** (starting with the first raw chunk, as when chaining `previous = fix(previous, next)`): the
   header of the first output is kept (without SeekHead and Cues), then the Clusters of each output, without its
   trailing incomplete element (it is complete in the next output). SeekHead and Cues elements are dropped, as their
   positions would be wrong. Then the timestamps are rewritten so that the outputs follow each other, and the merged file
-  starts at 0.
+  starts at 0. Like `fixDuration` does, the merged file gets the Duration of the whole recording (not the one of the
+  first output), Cues for its own Clusters, and known Segment and Cluster sizes.
 
 Every frame of the recording is in the merged file exactly once, in order. When a chunk boundary falls inside a Cluster
 (the usual case), the position of the next output is exact: its first frame is also at the end of the previous output,
@@ -170,6 +201,11 @@ const { data, report } = recover(chunk, { hints, header, debug });
   their packets (RFC 6716 framing) and by block timestamps matching the packet durations; VP8 and
   VP9 tracks by their keyframes, which give the frame size. `hints` (`channels`, `preSkip`,
   `sampleRate`, `timecodeScale`, `dropVideo`) override the defaults.
+- Like the outputs of `fix`, the output has a Duration (the end of its last recovered frame) and
+  Cues, and as it is complete, its Segment and Clusters have a known size (see `fixDuration`).
+  The Duration and the Cues of a header donor (for example an output of `fix` or of `recover`)
+  are never copied. An Info element that can not be read (an unknown-size child) is kept as it
+  is, without Duration.
 - `report` tells where the header comes from, the tracks with what was inferred or guessed, the
   dropped tracks (and why), the skipped, invalid and trailing bytes, the number of recovered and
   dropped frames, the duration, the warnings, and a `confidence` (`high`, `medium` or `low`).
