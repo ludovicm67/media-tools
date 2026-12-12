@@ -7,8 +7,12 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      actions:
+        patterns:
+          - "*"
 
-  # Maintain dependencies for npm
+  # Maintain dependencies for npm (this ecosystem also handles pnpm-lock.yaml)
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -16,5 +20,14 @@ updates:
     groups:
       oxc:
         patterns:
+          - "oxlint"
+          - "oxfmt"
+      # Group minor and patch updates of development dependencies to reduce PR noise
+      dev-dependencies:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+        exclude-patterns:
           - "oxlint"
           - "oxfmt"

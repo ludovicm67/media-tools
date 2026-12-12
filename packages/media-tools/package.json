@@ -26,6 +26,7 @@
     "CHANGELOG.md"
   ],
   "type": "module",
+  "sideEffects": false,
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "publishConfig": {
@@ -41,12 +42,14 @@
     "@ludovicm67/media-tools-utils": "workspace:^",
     "@ludovicm67/mp4-tools": "workspace:^",
     "@ludovicm67/ogg-tools": "workspace:^",
-    "@ludovicm67/webm-tools": "workspace:^",
-    "buffer": "^6.0.3"
+    "@ludovicm67/webm-tools": "workspace:^"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "rimraf": "^6.1.4",
     "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }
