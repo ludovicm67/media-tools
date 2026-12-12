@@ -3,7 +3,7 @@
  */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { Buffer, WebMDecodeError, decode, fix, merge } from "../dist/index.js";
+import { Buffer, WebMDecodeError, decode, fix, fixDuration, merge } from "../dist/index.js";
 import {
   ID,
   el,
@@ -21,6 +21,7 @@ import {
   splitAt,
   type BlockInfo,
 } from "./helpers/webm.ts";
+import { checkCues, checkOwnDuration, durationOf, structure } from "./helpers/duration.ts";
 
 const RECORDINGS = ["chromium-audio", "chromium-av", "firefox-audio"];
 
@@ -80,10 +81,22 @@ const assertReconstructs = (merged: Uint8Array, original: Uint8Array, tolerance 
     "every frame exactly once, in order",
   );
 
+  // The Duration of the whole merged file (not the one of the first output, whose header is kept),
+  // fresh Cues (no Cues copied from an output), and known sizes
+  const duration = checkOwnDuration(merged, "merged file");
+  checkCues(merged, true);
+  assert.equal(structure(merged).segment.unknownSize, undefined, "the Segment has a known size");
+
   const expectedTimes = rebased(expected);
   const actualTimes = rebased(actual);
   if (tolerance === 0) {
     assert.deepEqual(actualTimes, expectedTimes, "same timestamps");
+    const offset = (blocks: typeof actual): number => Math.min(...blocks.map((b) => b.abs));
+    assert.equal(
+      (duration as number) - offset(actual),
+      (durationOf(fixDuration(original)) as number) - offset(expected),
+      "same Duration as the original recording",
+    );
     return;
   }
   const last = new Map<number, number>();
@@ -198,7 +211,7 @@ describe("merge: fixed outputs", () => {
     }
   });
 
-  test("drops SeekHead and Cues elements (their positions would be wrong)", () => {
+  test("drops the SeekHead and Cues elements of the outputs (their positions would be wrong)", () => {
     const { chunks } = loadRecording("chromium-audio");
     const cues = el(ID.Cues, [new Uint8Array([0xbb, 0x80])]);
     const seekHead = el(ID.SeekHead, [new Uint8Array([0x4d, 0xbb, 0x80])]);
@@ -206,9 +219,44 @@ describe("merge: fixed outputs", () => {
     const last = outputs.length - 1;
     outputs[last] = concat(outputs[last], cues, seekHead);
     const merged = merge(outputs);
-    const names = decode(merged).decoded.map(([, tag]) => tag.name);
-    assert.ok(!names.includes("Cues") && !names.includes("SeekHead"));
+    const names = decode(merged)
+      .decoded.filter(([kind]) => kind !== "end")
+      .map(([, tag]) => tag.name);
+    assert.ok(!names.includes("SeekHead"));
+    // Only the Cues of the merged file, written before its first Cluster
+    assert.equal(names.filter((name) => name === "Cues").length, 1);
+    checkCues(merged, true);
   });
+
+  for (const name of RECORDINGS) {
+    test(`${name}: the merged file has the Duration of the whole recording`, () => {
+      const { file, chunks } = loadRecording(name);
+      const outputs = chainFix(chunks);
+      // The outputs of fix have a Duration in their header, and Cues (except for the video
+      // recording, whose outputs have no keyframe: it has a single one, at the start)
+      const first = outputs[1];
+      assert.ok((durationOf(first) as number) > 0);
+      assert.equal(
+        outputs.some((output) => structure(output).cuePoints.length > 0),
+        name !== "chromium-av",
+      );
+      const merged = merge(outputs);
+      const duration = durationOf(merged) as number;
+      assert.ok(duration > (durationOf(outputs.at(-2) as Uint8Array) as number));
+      assertReconstructs(merged, file); // Same Duration as the original recording
+      // Even when the kept header is the one of an output of fix (merging from the second output)
+      const fromFirstOutput = merge(outputs.slice(1));
+      assert.ok(Buffer.from(first).subarray(0, 4).equals(fromFirstOutput.subarray(0, 4)));
+      assert.ok(
+        (checkOwnDuration(fromFirstOutput, "merged outputs") as number) >
+          (durationOf(first) as number),
+      );
+      checkCues(fromFirstOutput, true);
+      // Merging is idempotent on its own output (a single standalone file is returned as it is)
+      assert.ok(merge([merged]).equals(merged));
+      assert.ok(fixDuration(merged).equals(merged), "already fixed");
+    });
+  }
 
   test("reports the incomplete trailing element of the last output", () => {
     const { file, chunks } = loadRecording("chromium-audio");

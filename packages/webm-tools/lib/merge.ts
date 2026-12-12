@@ -1,6 +1,8 @@
 import { Buffer } from "@ludovicm67/media-tools-utils";
 import { parse, type ParseResult, type TagObject } from "./decoder.js";
-import { buildHeader, type LibOptions } from "./index.js";
+import type { LibOptions } from "./index.js";
+import { fixDuration } from "./duration.js";
+import { buildHeader } from "./layout.js";
 import { rewriteTimestamps } from "./timestamps.js";
 import { readVint, toBuffer } from "./utils.js";
 
@@ -266,7 +268,8 @@ const placeFixCluster = (
  * - the outputs of `fix` (or of `createFixer` in `@ludovicm67/media-tools`), in order, starting
  *   with the first raw chunk: the header of each output is dropped (only the first one is kept),
  *   and so is the incomplete trailing element of each output (it is complete in the next output);
- *   then the timestamps are rewritten so that the outputs follow each other.
+ *   then the timestamps are rewritten so that the outputs follow each other. The merged file gets
+ *   the Duration of the whole recording, Cues and known sizes (see `fixDuration`).
  *
  * Every frame of the recording is in the merged file exactly once. When merging fixed outputs,
  * the position of each output is exact when a chunk boundary falls inside a Cluster (the usual
@@ -296,7 +299,7 @@ export const merge = (chunks: readonly Uint8Array[], options?: MergeOptions): Bu
   if (standalone.every((isStandalone) => !isStandalone)) {
     // Raw chunks: their concatenation is the recording
     const data = Buffer.concat(inputs);
-    buildHeader(parse(data)); // Throws if the data is invalid or if the header is incomplete
+    buildHeader(parse(data), false); // Throws if the data is invalid or if the header is incomplete
     if (debug) {
       console.debug(`[webm-tools] merge: concatenated ${inputs.length} raw chunk(s)`);
     }
@@ -317,7 +320,8 @@ export const merge = (chunks: readonly Uint8Array[], options?: MergeOptions): Bu
   let previous: PreviousOutput | null = null;
   for (const [index, input] of inputs.entries()) {
     const parsed = parse(input);
-    const currentHeader = buildHeader(parsed);
+    // The Duration of the outputs of `fix` differ: it is replaced with a placeholder
+    const currentHeader = buildHeader(parsed, true).bytes;
     if (header !== null && !header.equals(currentHeader)) {
       throw new Error(
         `Chunk ${index + 1} does not belong to the same recording as the first chunk (different header)`,
@@ -354,5 +358,6 @@ export const merge = (chunks: readonly Uint8Array[], options?: MergeOptions): Bu
 
   const output = Buffer.concat([header as Buffer, ...parts]);
   rewriteTimestamps(output, parse(output).events, { newTimeBaseClusters });
-  return output;
+  // The Duration of the merged file (the header has a placeholder) and the index of its Clusters
+  return fixDuration(output);
 };

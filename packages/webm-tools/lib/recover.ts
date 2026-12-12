@@ -5,6 +5,7 @@
 import { Buffer } from "@ludovicm67/media-tools-utils";
 import { parse, type TagObject } from "./decoder.js";
 import { readOpusPacket } from "./opus.js";
+import { fixDuration } from "./duration.js";
 import { rewriteTimestamps } from "./timestamps.js";
 import { readElementId, readSigned, readUnsigned, readVint, toBuffer } from "./utils.js";
 
@@ -989,6 +990,8 @@ const validateHints = (hints: RecoverHints): void => {
  *   donor (its tracks must match), or a synthesized one (EBML header with DocType webm, Info,
  *   Tracks with one TrackEntry per recovered track).
  * - Timestamps are rebased so that the output starts at 0.
+ * - Like the outputs of `fix`, the output has a Duration and Cues (see `fixDuration`); as it is
+ *   complete, the Segment and the Clusters have a known size.
  *
  * @param chunk The chunk to recover.
  * @param options Options.
@@ -1359,6 +1362,9 @@ export const recover = (chunk: Uint8Array, options: RecoverOptions = {}): Recove
   rewriteTimestamps(output, parse(output).events, {
     unreliableFirstClusterTimecode: outputClusters[0]?.timecode === null,
   });
+  // Like the outputs of `fix`: a Duration and Cues, so that players can seek (and known sizes, as
+  // the file is complete)
+  const data = fixDuration(output);
 
   const frames = [...framesByTrack.values()].reduce((a, b) => a + b, 0);
   const duration = Math.max(
@@ -1380,7 +1386,7 @@ export const recover = (chunk: Uint8Array, options: RecoverOptions = {}): Recove
   }
 
   return {
-    data: output,
+    data,
     report: {
       header: source,
       tracks: outputTracks,

@@ -28,13 +28,43 @@ const recording = webmFile([
   { timecode: 120, blocks: [{ timestamp: 0 }, { timestamp: 20 }] },
 ]);
 const header = webmFile([]);
+
+/**
+ * The header that `fix` writes: the header of the recording, with a Duration in its Info element.
+ *
+ * @param duration Duration.
+ * @returns Bytes.
+ */
+const fixedHeader = (duration: number): Uint8Array =>
+  concat(ebmlHeader(), SEGMENT_UNKNOWN_SIZE, segmentInfoAndTracks([1], duration));
+
+/**
+ * Get the value of the Duration element.
+ *
+ * @param bytes Data.
+ * @returns The duration, or `undefined` if there is no Duration element.
+ */
+const durationOf = (bytes: Uint8Array): number | undefined => {
+  const found = decode(bytes).decoded.find(([, tag]) => tag.name === "Duration");
+  return found === undefined ? undefined : Number(found[1].value);
+};
 const blockKeys = (bytes: Uint8Array): string[] => completeBlocks(bytes).map((b) => b.key);
 
 describe("fix()", () => {
-  test("returns a Buffer starting with the header of the previous chunk", () => {
+  test("returns a Buffer starting with the header of the previous chunk, with a Duration", () => {
     const output = fix(recording.subarray(0, 100), recording.subarray(100));
     assert.ok(Buffer.isBuffer(output));
+    const expected = fixedHeader(durationOf(output) ?? NaN);
+    assert.deepEqual(Buffer.from(output.subarray(0, expected.length)), Buffer.from(expected));
+  });
+
+  test("returns a Buffer starting with the header of the previous chunk as is, with duration: false", () => {
+    const output = fix(recording.subarray(0, 100), recording.subarray(100), {
+      duration: false,
+      cues: false,
+    });
     assert.deepEqual(Buffer.from(output.subarray(0, header.length)), Buffer.from(header));
+    assert.equal(durationOf(output), undefined);
   });
 
   test("does not duplicate the last block when the previous chunk ends on an element boundary", () => {
@@ -55,7 +85,7 @@ describe("fix()", () => {
     const block = blocks[4][1];
     for (let offset = block.start + 1; offset < block.end; offset += 1) {
       const [prev, next] = splitAt(recording, [offset]);
-      const output = fix(prev, next);
+      const output = fix(prev, next, { cues: false });
       assert.equal(decode(output).truncated, false);
       assert.deepEqual(
         [...blockKeys(prev), ...blockKeys(output)],
@@ -63,7 +93,8 @@ describe("fix()", () => {
         `split at ${offset}`,
       );
       // The carried-over block is put in a new Cluster
-      assert.deepEqual(names(output).slice(names(header).length, names(header).length + 3), [
+      const headerNames = names(fixedHeader(1));
+      assert.deepEqual(names(output).slice(headerNames.length, headerNames.length + 3), [
         "Cluster",
         "Timecode",
         "SimpleBlock",
@@ -76,10 +107,11 @@ describe("fix()", () => {
       ([kind, tag]) => kind === "start" && tag.name === "Cluster",
     )[1][1];
     const [prev, next] = splitAt(recording, [secondCluster.start]);
-    const output = fix(prev, next);
-    // Only the Timecodes change (60 -> 0, 120 -> 60)
-    assert.equal(output.length, header.length + next.length);
-    assert.deepEqual(names(output), [...names(header), ...names(next)]);
+    const output = fix(prev, next, { cues: false });
+    // Only the Timecodes change (60 -> 0, 120 -> 60), and a Duration is added
+    assert.equal(output.length, fixedHeader(1).length + next.length);
+    assert.deepEqual(names(output), [...names(fixedHeader(1)), ...names(next)]);
+    assert.equal(durationOf(output), 100);
     assert.deepEqual(
       decode(output)
         .decoded.filter(([, tag]) => tag.name === "Timecode")
@@ -106,8 +138,21 @@ describe("fix()", () => {
 
   test("works when the previous chunk is only the header", () => {
     const [prev, next] = splitAt(recording, [header.length]);
-    const output = fix(prev, next);
-    assert.deepEqual(Buffer.from(output), Buffer.from(recording));
+    // The last block is at 140 ms and lasts 20 ms (TOC byte 120: 20 ms Opus frame)
+    assert.deepEqual(
+      Buffer.from(fix(prev, next, { cues: false })),
+      Buffer.from(concat(fixedHeader(160), next)),
+    );
+    assert.deepEqual(
+      Buffer.from(fix(prev, next, { duration: false, cues: false })),
+      Buffer.from(recording),
+    );
+    // By default, a Cues element is added before the first Cluster (one CuePoint per Cluster)
+    const cuePoint = ["CuePoint", "CueTime", "CueTrackPositions", "CueTrack", "CueClusterPosition"];
+    assert.deepEqual(
+      names(fix(prev, next)).slice(names(fixedHeader(1)).length, -names(next).length),
+      ["Cues", ...cuePoint, ...cuePoint, ...cuePoint],
+    );
   });
 
   test("can be chained (prev = fix(prev, next))", () => {
@@ -131,7 +176,7 @@ describe("fix()", () => {
     const blocks = decode(file).decoded.filter(([, tag]) => tag.name === "SimpleBlock");
     const [prev, next] = splitAt(file, [blocks[2][1].start + 3]);
     const output = fix(prev, next);
-    const expectedHeader = concat(ebmlHeader(), SEGMENT_UNKNOWN_SIZE, segmentInfoAndTracks());
+    const expectedHeader = fixedHeader(durationOf(output) ?? NaN);
     assert.deepEqual(
       Buffer.from(output.subarray(0, expectedHeader.length)),
       Buffer.from(expectedHeader),
