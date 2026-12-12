@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { decode, recover, type EBMLEvent } from "../dist/index.js";
+import { decode, fix, recover, type EBMLEvent } from "../dist/index.js";
+import { checkCues, checkOwnDuration } from "./helpers/duration.ts";
 import { chainFix, loadFixture, loadRecording } from "./helpers/webm.ts";
 
 const cli = fileURLToPath(new URL("../dist/cli/index.js", import.meta.url));
@@ -29,6 +30,10 @@ describe("CLI", () => {
     assert.equal(result.status, 0, result.stderr);
     const fixed = readFileSync(out);
     assert.ok(decode(fixed).decoded.some(([, tag]) => tag.name === "Tracks"));
+    assert.deepEqual(fixed, Buffer.from(fix(chunks[0], chunks[1])), "same as the library");
+    // With the Duration of the fixed chunk, and Cues
+    checkOwnDuration(fixed);
+    checkCues(fixed, true);
   });
 
   test("merge concatenates the chunks", () => {
@@ -71,6 +76,7 @@ describe("CLI", () => {
       const result = run("fix", lostFirst[2], "-o", out);
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(readFileSync(out), recover(recording[5]).data);
+      checkOwnDuration(readFileSync(out));
       assert.match(
         result.stdout,
         /^Recovered '.*lost-first-5\.webm' \([\d.]+ s, \d+ frames.*\): header synthesized from the data, confidence: high\n$/,
@@ -86,6 +92,7 @@ describe("CLI", () => {
       assert.equal(result.status, 0, result.stderr);
       const header = readFileSync(donorPath);
       assert.deepEqual(readFileSync(out), recover(recording[5], { header }).data);
+      checkOwnDuration(readFileSync(out));
       assert.match(result.stdout, /header copied from the donor/);
     });
 
@@ -95,6 +102,9 @@ describe("CLI", () => {
       assert.equal(result.status, 0, result.stderr);
       const header = recover(recording[4]).data;
       assert.deepEqual(readFileSync(out), recover(recording[5], { header }).data);
+      // The Duration of the donor (the recovered previous chunk) is not copied
+      checkOwnDuration(readFileSync(out));
+      checkCues(readFileSync(out), true);
     });
 
     test("recovers all the chunks with --out-dir", () => {
@@ -106,6 +116,8 @@ describe("CLI", () => {
         const expected = i === 0 ? header : recover(recording[i + 3], { header }).data;
         const name = path.split("/").pop() as string;
         assert.deepEqual(readFileSync(join(outDir, name)), expected, `output ${name}`);
+        checkOwnDuration(expected, name);
+        checkCues(expected, true);
       });
       assert.equal(result.stdout.match(/^Recovered /gm)?.length, lostFirst.length);
     });
@@ -225,6 +237,10 @@ describe("CLI: general", () => {
       expected.forEach((output, i) => {
         const written = readFileSync(join(outDir, `chunk-${String(i).padStart(3, "0")}.webm`));
         assert.deepEqual(written, Buffer.from(output), `output ${i} matches the library chain`);
+        if (i > 0) {
+          checkOwnDuration(written, `output ${i}`);
+          checkCues(written, true);
+        }
       });
     });
   }

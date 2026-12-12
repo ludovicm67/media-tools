@@ -330,6 +330,10 @@ describe("recover edge cases", () => {
     const donor = concat(ebmlHeader(), el(ID.Segment, [info, opusTracks], { unknown: true }));
     const { data } = recover(cluster(0, ...opusBlocks(1, 6)), { header: donor });
     assert.ok(Buffer.from(data).includes(Buffer.from(info)));
+    // No Duration can be added to it, but the Clusters are indexed
+    const names = decode(data).decoded.map(([, tag]) => tag.name);
+    assert.ok(!names.includes("Duration"));
+    assert.ok(names.includes("CuePoint"));
   });
 
   test("logs what it does in debug mode", (t) => {

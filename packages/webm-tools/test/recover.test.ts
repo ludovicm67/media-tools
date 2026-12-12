@@ -11,9 +11,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { decode, recover, type TagObject } from "../dist/index.js";
+import { decode, fix, recover, type TagObject } from "../dist/index.js";
 import { prng } from "./helpers/ebml.ts";
 import { loadFixture, loadRecording } from "./helpers/webm.ts";
+import { checkCues, checkOwnDuration, durationOf, structure } from "./helpers/duration.ts";
 
 const TIMEOUT = 120_000;
 const names = ["chromium-audio", "chromium-av", "firefox-audio"] as const;
@@ -191,6 +192,9 @@ const checkStructure = (output: Uint8Array, label: string): Described => {
     assert.ok(block.abs >= (last.get(block.track) ?? 0), `${label}: increasing times`);
     last.set(block.track, block.abs);
   }
+  // Like the outputs of fix: the Duration of the recovered media, and Cues
+  checkOwnDuration(output, label);
+  checkCues(output, true);
   return described;
 };
 
@@ -344,7 +348,7 @@ describe("recover", { timeout: TIMEOUT }, () => {
     );
   });
 
-  test("uses the header found in the chunk (Duration removed)", () => {
+  test("uses the header found in the chunk (with the Duration of the recovered data)", () => {
     for (const name of names) {
       const { chunks, file } = recordings[name];
       const { data, report } = recover(chunks[0]);
@@ -352,7 +356,8 @@ describe("recover", { timeout: TIMEOUT }, () => {
       const out = checkStructure(data, name);
       assert.deepEqual(out.tracks, recordings[name].described.tracks);
       assert.ok(!out.elements.includes("SeekHead"));
-      assert.ok(!decode(data).decoded.some(([, tag]) => tag.name === "Duration"), "no Duration");
+      // A single Duration (checked by checkStructure): the one of the recovered data
+      assert.equal(decode(data).decoded.filter(([, tag]) => tag.name === "Duration").length, 1);
       assert.equal(report.skippedBytes, recordings[name].described.headerEnd);
       void file;
     }
@@ -387,6 +392,44 @@ describe("recover", { timeout: TIMEOUT }, () => {
           frames.filter((b) => report.tracks.some((t) => t.id === b.track)).map((b) => b.payload),
           label,
         );
+      }
+    });
+  }
+
+  for (const name of names) {
+    test(`a ${name} donor that is an output of fix or of recover gives its header only`, () => {
+      const { chunks } = recordings[name];
+      // An output of fix with the Duration of almost the whole recording (and Cues for audio)
+      const fixDonor = fix(chunks[0], Buffer.concat(chunks.slice(1)));
+      // A recovered output, with a Duration and Cues (the CLI uses it as donor for the next chunks)
+      const recoveredDonor = recover(chunks[3], { header: fixDonor }).data;
+      assert.ok(structure(fixDonor).cuePoints.length > 0 || name === "chromium-av");
+      assert.ok(structure(recoveredDonor).cuePoints.length > 0);
+      const donors = [
+        ["fix", fixDonor],
+        ["recover", recoveredDonor],
+      ] as const;
+      // The video frames of chromium-av chunk 3 can not be identified (no keyframe), so its
+      // recovered output only has the audio track: it is no donor for chunks with video frames
+      for (const [kind, header] of name === "chromium-av" ? donors.slice(0, 1) : donors) {
+        for (const index of [2, chunks.length - 2]) {
+          const label = `${name} chunk ${index} with an output of ${kind} as donor`;
+          const { data, report } = recover(chunks[index], { header });
+          assert.equal(report.header, "donor");
+          // The Duration (checked against the recovered frames) and the Cues are not the donor's
+          const out = checkStructure(data, label);
+          if (kind === "fix") {
+            assert.ok((durationOf(data) as number) < (durationOf(header) as number) / 4, label);
+          }
+          // The complete frames of the chunk
+          const end = chunks.slice(0, index + 1).reduce((total, c) => total + c.length, 0);
+          const { frames } = expectedFrames(name, end - chunks[index].length, end);
+          assert.deepEqual(
+            out.blocks.map((b) => b.payload),
+            frames.filter((b) => report.tracks.some((t) => t.id === b.track)).map((b) => b.payload),
+            label,
+          );
+        }
       }
     });
   }
