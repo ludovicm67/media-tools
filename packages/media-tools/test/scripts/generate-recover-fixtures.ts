@@ -1,4 +1,3 @@
-/// <reference lib="dom" />
 /**
  * Record the additional real-world fixtures used by the `recover` tests.
  *

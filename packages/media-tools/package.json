@@ -51,7 +51,7 @@
     "prepack": "pnpm run build",
     "test": "node --test \"test/**/*.test.ts\"",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"dist/**\" --test-coverage-lines=95 --test-coverage-branches=95 --test-coverage-functions=95 \"test/**/*.test.ts\"",
-    "typecheck": "tsc --noEmit && tsc -p test"
+    "typecheck": "tsc --noEmit && tsc -p test && tsc -p test/scripts"
   },
   "dependencies": {
     "@ludovicm67/media-tools-utils": "workspace:^",
