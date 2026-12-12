@@ -11,21 +11,30 @@ const explicitVitePort = process.env.VITE_PORT;
 const vitePort = Number(explicitVitePort) || 5173;
 const backendPort = Number(process.env.BACKEND_PORT) || 3000;
 
+/** @type {Record<string, import("vite").ProxyOptions>} */
+const proxy = {
+  "/backend": {
+    target: `http://127.0.0.1:${backendPort}`,
+    changeOrigin: false,
+    secure: false,
+    ws: false,
+    rewrite: (path) => path.replace(/^\/backend/, ""),
+  },
+};
+
 /** @type {import("vite").UserConfig} */
 export default {
   plugins: [basicSsl()],
   server: {
     port: vitePort,
     strictPort: Boolean(explicitVitePort),
-    proxy: {
-      "/backend": {
-        target: `http://127.0.0.1:${backendPort}`,
-        changeOrigin: false,
-        secure: false,
-        ws: false,
-        rewrite: (path) => path.replace(/^\/backend/, ""),
-      },
-    },
+    proxy,
+  },
+  // Used by the e2e tests (`vite build && vite preview`)
+  preview: {
+    port: vitePort,
+    strictPort: Boolean(explicitVitePort),
+    proxy,
   },
   build: {
     target: "ES2022",
