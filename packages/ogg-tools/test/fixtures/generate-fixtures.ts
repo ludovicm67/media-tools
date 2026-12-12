@@ -81,9 +81,9 @@ window.record = async (timeslice, duration) => {
 </script></body></html>`;
 
 const generateFirefoxFixtures = async () => {
-  // playwright is a dependency of the demo package, not of ogg-tools.
+  // Playwright (`@playwright/test`) is a dependency of the demo package, not of ogg-tools.
   const requireFromDemo = createRequire(join(repoRoot, "packages/media-tools-demo/package.json"));
-  const { firefox } = requireFromDemo("playwright");
+  const { firefox } = requireFromDemo("@playwright/test");
 
   // getUserMedia needs a secure context: http://127.0.0.1 qualifies.
   const server = createServer((_req, res) => {

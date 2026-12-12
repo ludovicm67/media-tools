@@ -26,7 +26,7 @@ import {
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const requireFromDemo = createRequire(join(repoRoot, "packages/media-tools-demo/package.json"));
-const { firefox, chromium } = requireFromDemo("playwright");
+const { firefox, chromium } = requireFromDemo("@playwright/test");
 
 const files = new Map<string, Buffer>();
 const addChain = (name: string, chunks: Buffer[]) => {

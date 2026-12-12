@@ -10,7 +10,7 @@
  * Requirements:
  * - Playwright's Chromium and Firefox
  *   (`pnpm --filter @ludovicm67/media-tools-demo exec playwright install chromium firefox`);
- *   `playwright` is resolved from the demo package, which already depends on it.
+ *   `@playwright/test` is resolved from the demo package, which already depends on it.
  * - `ffmpeg` in the PATH (for the multi-cluster ffmpeg fixture).
  *
  * Generated files:
@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(join(currentDir, "../../../media-tools-demo/package.json"));
-const { chromium, firefox } = require("playwright");
+const { chromium, firefox } = require("@playwright/test");
 
 const page = `<!doctype html>
 <html><body><script>
@@ -86,7 +86,7 @@ const recordings = [
 /**
  * Record in a browser and write the recording and its chunk sizes.
  *
- * @param {import("playwright").Browser} browser Browser.
+ * @param {import("@playwright/test").Browser} browser Browser.
  * @param {object} contextOptions Options of the browser context.
  * @param {Array<object>} list Recordings to make.
  */
