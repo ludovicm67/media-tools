@@ -35,6 +35,7 @@ const write = (data: Uint8Array): string => {
 const chunks = loadWebKitChunks();
 const file = Buffer.concat(chunks);
 const { ftyp: fileFtyp, moov: fileMoov } = parse(file);
+assert.ok(fileFtyp && fileMoov, "the WebKit fixture has ftyp and moov boxes");
 const header = Buffer.concat([fileFtyp, fileMoov]);
 const expectedFragments = fragmentsOf(file).fragments;
 

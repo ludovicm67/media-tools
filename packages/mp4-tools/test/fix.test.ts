@@ -226,7 +226,7 @@ describe("createFixer", () => {
     const output1 = fixer.push(first);
     assert.ok(output1.equals(Buffer.concat([header, fragments[0]])));
     assert.ok(fixer.rest.equals(file.subarray(header.length + fragments[0].length, cut)));
-    assert.ok(fixer.header?.equals(header));
+    assert.deepEqual(fixer.header, header);
 
     const output2 = fixer.push(second);
     assert.ok(output2.equals(Buffer.concat([header, ...fragments.slice(1)])));
@@ -238,7 +238,7 @@ describe("createFixer", () => {
     assert.equal(fixer.push(file.subarray(0, 10)).length, 0);
     assert.equal(fixer.header, null);
     assert.equal(fixer.push(file.subarray(10, header.length + 30)).length, 0);
-    assert.ok(fixer.header?.equals(header));
+    assert.deepEqual(fixer.header, header);
     assert.equal(fixer.push(file.subarray(header.length + 30, header.length + 31)).length, 0);
     const output = fixer.push(file.subarray(header.length + 31));
     assert.ok(output.equals(file));
