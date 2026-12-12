@@ -20,3 +20,12 @@ export { display, fix } from "./lib/index.js";
 export type { LibOptions } from "./lib/index.js";
 export { merge } from "./lib/merge.js";
 export type { MergeOptions } from "./lib/merge.js";
+export { recover } from "./lib/recover.js";
+export type {
+  DroppedTrack,
+  RecoverHints,
+  RecoverOptions,
+  RecoverReport,
+  RecoverResult,
+  RecoveredTrack,
+} from "./lib/recover.js";
