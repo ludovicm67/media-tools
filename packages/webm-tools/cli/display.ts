@@ -16,7 +16,7 @@ const display = async (fileName: string, options: Record<string, unknown>): Prom
     console.log("");
   }
 
-  const fileBuffer = (await readFile(fileName)) as unknown as Buffer;
+  const fileBuffer = await readFile(fileName);
 
   displayWebM(fileBuffer);
 };

@@ -34,4 +34,9 @@ program
   .option("--debug", "show debug information")
   .action(display);
 
-program.parse(process.argv);
+try {
+  await program.parseAsync(process.argv);
+} catch (error) {
+  console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+}
