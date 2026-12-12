@@ -26,11 +26,12 @@ const DROPPED_HEADER_ELEMENTS = new Set(["SeekHead", "Cues", "CRC-32"]);
 /**
  * Build the header (EBML header, Segment with an unknown size, Info, Tracks…) of a chunk.
  *
+ * @internal
  * @param parsed Parse result of the chunk.
  * @returns The header bytes.
  * @throws {Error} If the chunk doesn't contain a complete header.
  */
-const buildHeader = (parsed: ParseResult): Buffer => {
+export const buildHeader = (parsed: ParseResult): Buffer => {
   const { buffer, events } = parsed;
   const stack: TagObject[] = [];
   let ebml: TagObject | null = null;

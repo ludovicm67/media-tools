@@ -34,7 +34,12 @@ describe("browser entry point", () => {
 
   it("only exposes the browser-safe API", async () => {
     const entry = await import("../dist/index.js");
-    assert.deepEqual(Object.keys(entry).sort(), ["Buffer", "blobToArrayBuffer", "utils"]);
+    assert.deepEqual(Object.keys(entry).sort(), [
+      "Buffer",
+      "blobToArrayBuffer",
+      "blobToBuffer",
+      "utils",
+    ]);
   });
 
   it("the CLI helper is a separate module", async () => {

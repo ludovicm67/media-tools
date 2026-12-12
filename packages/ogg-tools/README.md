@@ -12,12 +12,15 @@ npm install @ludovicm67/ogg-tools
 The following is exposed:
 
 - `Buffer`: Buffer that works on both Node.js and browsers
-- `utils.blobToArrayBuffer`: a function to convert a Blob to an ArrayBuffer
+- `utils.blobToBuffer`: a function to convert a Blob to a Buffer (`utils.blobToArrayBuffer` is a deprecated alias)
 - `fix(prevChunk, brokenChunk, options?)`: the function to use to fix a chunk by using the previous one
 - `merge(chunks)`: concatenate consecutive chunks of a single recording, with validation
 - `parse(buffer)`: parse the Ogg pages of a buffer
 - `buildFile(data, context?, options?)`: the building block of `fix`
 - `crc32(data, start?, end?)`: the CRC32 used by Ogg pages
+
+`fix`, `merge`, `parse` and `buildFile` accept any `Uint8Array` (a Node.js `Buffer`, the exposed `Buffer`, a plain
+`Uint8Array`…) and return the exposed `Buffer`.
 
 ## Fixing chunks
 
@@ -83,6 +86,8 @@ Granule positions of other codecs (Vorbis…) are kept as is.
 starting with its header pages, without invalid data, without missing pages.
 Merging separate recordings (or outputs of `fix`, which all start with the header
 pages) is not supported: it throws instead of producing a chained file.
+To merge the outputs of `fix`, use `merge` from
+[`@ludovicm67/media-tools`](https://www.npmjs.com/package/@ludovicm67/media-tools), which accepts both.
 
 ## Parsing
 

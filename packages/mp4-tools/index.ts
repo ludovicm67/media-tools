@@ -444,4 +444,59 @@ export const createFixer = (options?: LibOptions): MP4Fixer => {
   };
 };
 
+export interface MergeOptions extends LibOptions {
+  /**
+   * Called with a message when some data is dropped (an incomplete trailing fragment that no
+   * later chunk completes). Nothing is reported by default.
+   */
+  onWarning?: (message: string) => void;
+}
+
+/**
+ * Merge the chunks of a single recording into one complete file.
+ *
+ * The inputs can be consecutive raw chunks of a recording (the first one containing the `ftyp`
+ * and `moov` boxes), outputs of `fix` or `createFixer`, or a mix of both (the first raw chunk
+ * followed by `fix` outputs). The output contains the `ftyp` and `moov` boxes of the first file,
+ * followed by each fragment exactly once: repeated `ftyp`/`moov` boxes of later files are dropped,
+ * and so are the incomplete fragments that are completed by a later `fix` output or that are never
+ * completed (reported with `onWarning`). Merging consecutive raw chunks gives their concatenation.
+ *
+ * @param chunks The chunks, in order.
+ * @param options Options.
+ * @returns The merged file.
+ * @throws {Error} If no `ftyp` and `moov` boxes are found, or if a chunk belongs to another
+ *         recording (different `ftyp`/`moov` boxes).
+ */
+export const merge = (chunks: readonly Uint8Array[], options?: MergeOptions): Buffer => {
+  const { debug, onWarning } = options || {};
+  const fixer = createFixer({ debug });
+  let header: Buffer | null = null;
+  const parts: Uint8Array[] = [];
+
+  for (const [index, chunk] of chunks.entries()) {
+    const output = fixer.push(chunk);
+    const currentHeader = fixer.header;
+    if (header && currentHeader && !header.equals(currentHeader)) {
+      throw new Error(
+        `Chunk ${index + 1} does not belong to the same recording as the first chunk (different 'ftyp'/'moov' boxes)`,
+      );
+    }
+    header ??= currentHeader;
+    if (output.length > 0 && currentHeader) {
+      parts.push(output.subarray(currentHeader.length));
+    }
+  }
+
+  if (!header) {
+    throw new Error("No 'ftyp'/'moov' boxes found in the chunks");
+  }
+
+  if (fixer.rest.length > 0) {
+    onWarning?.(`dropping ${fixer.rest.length} bytes of an incomplete trailing fragment`);
+  }
+
+  return Buffer.concat([header, ...parts]);
+};
+
 export { utils, Buffer };

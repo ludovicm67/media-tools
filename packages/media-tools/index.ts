@@ -5,6 +5,8 @@ import * as webm from "@ludovicm67/webm-tools";
 // Export some utils
 import { Buffer, utils } from "@ludovicm67/media-tools-utils";
 
+import { mergeOggOutputs, startsWithOggBosPage } from "./lib/ogg-merge.js";
+
 /**
  * Enum for supported MediaTypes.
  * @readonly
@@ -158,6 +160,62 @@ export const createFixer = (options?: MediaToolsOptions): MediaFixer => {
       return mediaType;
     },
   };
+};
+
+export interface MergeOptions extends MediaToolsOptions {
+  /**
+   * Called with a message when some data is dropped (an incomplete trailing element, page or
+   * fragment that no later chunk completes). Nothing is reported by default.
+   */
+  onWarning?: (message: string) => void;
+}
+
+/**
+ * Merge the chunks of a single recording into one complete file.
+ *
+ * The chunks are either:
+ * - the raw chunks of the recording, in order (the data of the `dataavailable` events of a
+ *   `MediaRecorder`): their concatenation is the complete recording, and it is validated;
+ * - the outputs of `createFixer` (or of chained `fix` calls, starting with the first raw chunk),
+ *   in order: the repeated headers are dropped, and each frame, packet or fragment is kept exactly
+ *   once, with continuous timestamps.
+ *
+ * For MP4, a mix of both is accepted (`mp4.merge`); for WebM and Ogg, mixing raw chunks and fixed
+ * outputs (other than the first chunk, which is both) throws. Empty chunks are ignored.
+ *
+ * @param chunks The chunks, in order.
+ * @param options Options. If `mediaType` is not set, it is detected from the first chunk.
+ * @returns The merged file.
+ * @throws {Error} If the media type can't be detected, if there is no data, if the chunks are not
+ *         the chunks of a single recording, or if the data is invalid.
+ */
+export const merge = (chunks: readonly Uint8Array[], options?: MergeOptions): Buffer => {
+  const { debug, onWarning } = options || {};
+  const inputs = chunks.filter((chunk) => chunk.length > 0);
+  if (inputs.length === 0) {
+    throw new Error("No data to merge");
+  }
+  const mediaType = resolveMediaType(options?.mediaType, inputs[0]);
+
+  switch (mediaType) {
+    case MediaTypes.MP4:
+      return mp4.merge(inputs, { debug, onWarning });
+    case MediaTypes.WEBM:
+      return webm.merge(inputs, { debug, onWarning });
+    case MediaTypes.OGG: {
+      const standalone = inputs.slice(1).map(startsWithOggBosPage);
+      if (standalone.every((isStandalone) => !isStandalone)) {
+        return ogg.merge(inputs);
+      }
+      const rawIndex = standalone.indexOf(false);
+      if (rawIndex !== -1) {
+        throw new Error(
+          `Chunk ${rawIndex + 2} is a raw chunk, but other chunks are standalone files (outputs of \`fix\`): merge either the raw chunks or the fixed outputs of a recording`,
+        );
+      }
+      return mergeOggOutputs(inputs, onWarning);
+    }
+  }
 };
 
 export { mp4, ogg, webm, Buffer, utils };

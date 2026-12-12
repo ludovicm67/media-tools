@@ -13,6 +13,14 @@ export interface RewriteTimestampsOptions {
   unreliableFirstClusterTimecode?: boolean;
   /** What is known about the data that came before, used when a Cluster Timecode has to be estimated. */
   history?: TrackHistory;
+  /**
+   * Clusters where a new time base starts (this is the case when files are concatenated by
+   * `merge()`), by index among the Clusters: the following Clusters keep their distance to the
+   * first Cluster with blocks from there on, whose Timecode is either the given value, if any
+   * (the Timecode of this Cluster in the time base of the previous Clusters), or estimated from
+   * the frame durations.
+   */
+  newTimeBaseClusters?: ReadonlyMap<number, number | undefined>;
 }
 
 export interface TrackHistory {
@@ -299,6 +307,7 @@ export const rewriteTimestamps = (
   let offsetReliable = false;
   let lastClusterTimecode = 0;
   let lastAbs = 0;
+  let newTimeBase = false; // has a new time base started since the last Cluster with blocks?
 
   for (const [index, { timecode, blocks }] of collectClusters(events).entries()) {
     const raw = typeof timecode?.value === "number" ? timecode.value : null;
@@ -306,10 +315,19 @@ export const rewriteTimestamps = (
     const minRel = blocks.reduce((min, b) => Math.min(min, b.rel), Infinity);
     let newTimecode: number;
     let shift = 0;
+    const startsTimeBase = options.newTimeBaseClusters?.has(index) ?? false;
+    // Timecode of this Cluster in the previous time base, if known
+    const anchor = startsTimeBase ? options.newTimeBaseClusters?.get(index) : undefined;
+    newTimeBase ||= startsTimeBase;
 
     if (blocks.length === 0) {
       newTimecode =
-        started && offsetReliable && reliable && raw !== null && raw - offset >= lastClusterTimecode
+        started &&
+        offsetReliable &&
+        reliable &&
+        !newTimeBase &&
+        raw !== null &&
+        raw - offset >= lastClusterTimecode
           ? raw - offset
           : lastClusterTimecode;
     } else if (!started) {
@@ -328,7 +346,23 @@ export const rewriteTimestamps = (
         offset = raw + shift;
         offsetReliable = true;
       }
-    } else if (offsetReliable && reliable && raw !== null && raw - offset >= lastClusterTimecode) {
+    } else if (
+      newTimeBase &&
+      anchor !== undefined &&
+      offsetReliable &&
+      reliable &&
+      raw !== null &&
+      anchor - offset >= lastClusterTimecode
+    ) {
+      newTimecode = anchor - offset;
+      offset = raw - newTimecode;
+    } else if (
+      offsetReliable &&
+      reliable &&
+      !newTimeBase &&
+      raw !== null &&
+      raw - offset >= lastClusterTimecode
+    ) {
       newTimecode = raw - offset;
     } else {
       // Estimate: the first block of each track comes one frame after the previous one
@@ -368,6 +402,9 @@ export const rewriteTimestamps = (
 
     lastClusterTimecode = newTimecode;
     writeTimecode(buf, timecode, newTimecode);
+    if (blocks.length > 0) {
+      newTimeBase = false;
+    }
 
     for (const block of blocks) {
       const rel = Math.min(Math.max(block.rel - shift, INT16_MIN), INT16_MAX);

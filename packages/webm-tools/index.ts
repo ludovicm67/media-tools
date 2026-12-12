@@ -18,3 +18,5 @@ export { WebMDecodeError } from "./lib/errors.js";
 // Export functions that can be used to work with WebM files
 export { display, fix } from "./lib/index.js";
 export type { LibOptions } from "./lib/index.js";
+export { merge } from "./lib/merge.js";
+export type { MergeOptions } from "./lib/merge.js";

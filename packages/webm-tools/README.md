@@ -10,14 +10,15 @@ npm install @ludovicm67/webm-tools
 The following is exposed:
 
 - `Buffer`: Buffer that works on both Node.js and browsers
-- `utils.blobToArrayBuffer`: a function to convert a Blob to an ArrayBuffer
+- `utils.blobToBuffer`: a function to convert a Blob to a Buffer (`utils.blobToArrayBuffer` is a deprecated alias)
 - `ebmlSchema`: the EBML schema (a `Map` from element IDs to their description)
 - `decode`: decode a WebM file (or a chunk of it)
 - `displayDecodedElements`: display the decoded elements using `console.log`
 - `display`: decode and display a WebM file
 - `fix`: the function to use to fix a chunk by using the previous one
+- `merge`: merge the raw chunks or the fixed outputs of a recording into one file
 - `WebMDecodeError`: the error thrown for invalid data
-- the TypeScript types `DecodeOptions`, `DecodeResult`, `EBMLEvent`, `TagObject`, `TagValue`, `SchemaInfo` and `LibOptions`
+- the TypeScript types `DecodeOptions`, `DecodeResult`, `EBMLEvent`, `TagObject`, `TagValue`, `SchemaInfo`, `LibOptions` and `MergeOptions`
 
 ## Fixing chunks with `fix`
 
@@ -60,6 +61,36 @@ handle this fine.
 
 `fix` throws an `Error` if `prevChunk` doesn't contain a complete header (EBML header, Segment and
 Tracks), and a `WebMDecodeError` if the data is invalid.
+
+## Merging chunks with `merge`
+
+`merge(chunks, options?)` turns the chunks of a single recording into one complete file (a `Buffer`):
+
+```js
+import { merge } from "@ludovicm67/webm-tools";
+
+const file = merge(chunks); // the raw chunks, or the outputs of `fix`, in order
+```
+
+- **Raw chunks** (as emitted by `MediaRecorder`): their concatenation already is the complete recording, so they are
+  concatenated, after checking that the result starts with a complete header and that it can be decoded.
+- **Outputs of `fix`** (starting with the first raw chunk, as when chaining `previous = fix(previous, next)`): the
+  header of the first output is kept (without SeekHead and Cues), then the Clusters of each output, without its
+  trailing incomplete element (it is complete in the next output). SeekHead and Cues elements are dropped, as their
+  positions would be wrong. Then the timestamps are rewritten so that the outputs follow each other, and the merged file
+  starts at 0.
+
+Every frame of the recording is in the merged file exactly once, in order. When a chunk boundary falls inside a Cluster
+(the usual case), the position of the next output is exact: its first frame is also at the end of the previous output,
+where `fix` didn't rewrite its timestamp. Otherwise (a boundary between Clusters, or a frame spanning several chunks),
+it is estimated from the frame durations like `fix` does: exact for Opus audio, approximate (less than a frame) for
+video tracks whose frames have irregular durations. Merged outputs also keep the approximations made by `fix` itself.
+
+- Empty chunks are ignored.
+- An incomplete trailing element of the last output is dropped, and reported with the `onWarning(message)` option.
+- It throws if there is no data, if the first chunk doesn't start with a complete header, if raw chunks and outputs of
+  `fix` are mixed (other than the first chunk, which is both), or if an output belongs to another recording (different
+  header); and a `WebMDecodeError` if the data is invalid.
 
 ## Decoding with `decode`
 
