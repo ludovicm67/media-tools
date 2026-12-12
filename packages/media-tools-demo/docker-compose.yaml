@@ -1,10 +1,9 @@
-version: "3"
-
 services:
   whisper:
-    image: onerahmet/openai-whisper-asr-webservice:latest
+    image: onerahmet/openai-whisper-asr-webservice:v2.0.1
     ports:
-      - 9000:9000
+      # Only reachable from this machine
+      - 127.0.0.1:9000:9000
     environment:
       - ASR_MODEL=base
       - ASR_ENGINE=openai_whisper

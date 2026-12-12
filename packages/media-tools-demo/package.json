@@ -23,7 +23,7 @@
   "scripts": {
     "start": "run-p dev server",
     "server": "node --watch server.js",
-    "dev": "vite --host",
+    "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
     "test": "node test.js"
