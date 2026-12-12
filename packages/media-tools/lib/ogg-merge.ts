@@ -204,7 +204,8 @@ export const mergeOggOutputs = (
           `Chunk ${chunk} does not belong to the same recording as the first chunk: merging separate recordings is not supported`,
         );
       }
-      if (!page.isMetadata) {
+      // The BOS page is a header page, even for a codec that `parse` doesn't know
+      if (!page.isMetadata && !(page.headerType & HEADER_TYPE_BOS)) {
         dataPages.push(page);
       } else if (!headers.some((header) => header.equals(page.content))) {
         if (dataPages.length > 0 || pages.length > headers.length) {

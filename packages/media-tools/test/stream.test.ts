@@ -6,7 +6,13 @@ import { describe, it } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Buffer, MediaTypes, createFixer, mp4 } from "../dist/index.js";
-import { createFixerStream, recorderToStream, type FixedChunk } from "../dist/stream.js";
+import {
+  createFixerStream,
+  recorderToStream,
+  type FixedChunk,
+  type MediaRecorderLike,
+  type RecorderBlob,
+} from "../dist/stream.js";
 import { mp4Chunks, oggChunks, webmRecording } from "./helpers/fixtures.ts";
 
 const recordings: Record<string, Uint8Array[]> = {
@@ -219,32 +225,47 @@ describe("createFixerStream", () => {
   });
 });
 
-/** A fake MediaRecorder: an EventTarget that dispatches `dataavailable`, `stop` and `error`. */
-class FakeRecorder extends EventTarget {
-  data(blob: { size: number; arrayBuffer(): Promise<ArrayBuffer> }): void {
-    this.dispatchEvent(Object.assign(new Event("dataavailable"), { data: blob }));
+type Listener = (event: never) => void;
+
+/** A fake MediaRecorder, that dispatches `dataavailable`, `stop` and `error` events. */
+class FakeRecorder implements MediaRecorderLike {
+  private readonly listeners = new Map<string, Set<Listener>>();
+
+  get listenerCount(): number {
+    return [...this.listeners.values()].reduce((sum, set) => sum + set.size, 0);
+  }
+
+  addEventListener(type: string, listener: Listener): void {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  removeEventListener(type: string, listener: Listener): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  private dispatch(type: string, event: unknown): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      (listener as (event: unknown) => void)(event);
+    }
+  }
+
+  data(blob: RecorderBlob): void {
+    this.dispatch("dataavailable", { data: blob });
   }
 
   stop(): void {
-    this.dispatchEvent(new Event("stop"));
+    this.dispatch("stop", {});
   }
 
-  fail(error: unknown): void {
-    this.dispatchEvent(Object.assign(new Event("error"), { error }));
-  }
-
-  listeners = 0;
-
-  override addEventListener(...args: Parameters<EventTarget["addEventListener"]>): void {
-    this.listeners += 1;
-    super.addEventListener(...args);
-  }
-
-  override removeEventListener(...args: Parameters<EventTarget["removeEventListener"]>): void {
-    this.listeners -= 1;
-    super.removeEventListener(...args);
+  fail(error?: unknown): void {
+    this.dispatch("error", error === undefined ? {} : { error });
   }
 }
+
+/** A Blob with the given bytes. */
+const blob = (bytes: Uint8Array | number[]): Blob => new Blob([new Uint8Array(bytes)]);
 
 /** A blob whose content is read after `ms` milliseconds. */
 const slowBlob = (data: Uint8Array, ms: number) => ({
@@ -259,16 +280,16 @@ describe("recorderToStream", () => {
   it("emits the data of the dataavailable events, in order, and closes on stop", async () => {
     const recorder = new FakeRecorder();
     const stream = recorderToStream(recorder);
-    assert.equal(recorder.listeners, 3);
+    assert.equal(recorder.listenerCount, 3);
     const chunks = recordings["webm (chromium-audio)"];
     // The first blobs are slower to read: the order of the events is kept
     chunks.forEach((chunk, i) => recorder.data(slowBlob(chunk, i < 3 ? 20 - i * 5 : 0)));
-    recorder.data(new Blob([]));
+    recorder.data(blob([]));
     recorder.stop();
     const received = await collect(stream);
     assertSameOutputs(received, chunks);
     assert.ok(received.every((chunk) => chunk instanceof Uint8Array));
-    assert.equal(recorder.listeners, 0, "listeners are removed");
+    assert.equal(recorder.listenerCount, 0, "listeners are removed");
   });
 
   it("works with real Blobs, piped through createFixerStream", async () => {
@@ -276,7 +297,7 @@ describe("recorderToStream", () => {
     const chunks = recordings.ogg;
     const outputs = collect(recorderToStream(recorder).pipeThrough(createFixerStream()));
     for (const chunk of chunks) {
-      recorder.data(new Blob([chunk]));
+      recorder.data(blob(chunk));
       await delay(1);
     }
     recorder.stop();
@@ -286,9 +307,9 @@ describe("recorderToStream", () => {
   it("ignores events after stop", async () => {
     const recorder = new FakeRecorder();
     const stream = recorderToStream(recorder);
-    recorder.data(new Blob([new Uint8Array([1, 2, 3])]));
+    recorder.data(blob([1, 2, 3]));
     recorder.stop();
-    recorder.data(new Blob([new Uint8Array([4])]));
+    recorder.data(blob([4]));
     assert.deepEqual(
       (await collect(stream)).map((chunk) => [...chunk]),
       [[1, 2, 3]],
@@ -298,14 +319,14 @@ describe("recorderToStream", () => {
   it("errors on an error event", async () => {
     const recorder = new FakeRecorder();
     const stream = recorderToStream(recorder);
-    recorder.data(new Blob([new Uint8Array([1])]));
+    recorder.data(blob([1]));
     recorder.fail(new Error("SecurityError"));
     await assert.rejects(collect(stream), /SecurityError/);
-    assert.equal(recorder.listeners, 0);
+    assert.equal(recorder.listenerCount, 0);
 
     const other = new FakeRecorder();
     const otherStream = recorderToStream(other);
-    other.dispatchEvent(new Event("error"));
+    other.fail();
     await assert.rejects(collect(otherStream), /MediaRecorder error/);
   });
 
@@ -321,7 +342,7 @@ describe("recorderToStream", () => {
     const recorder = new FakeRecorder();
     const stream = recorderToStream(recorder);
     await stream.cancel();
-    assert.equal(recorder.listeners, 0);
-    recorder.data(new Blob([new Uint8Array([1])]));
+    assert.equal(recorder.listenerCount, 0);
+    recorder.data(blob([1]));
   });
 });

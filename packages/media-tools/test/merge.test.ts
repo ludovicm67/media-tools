@@ -6,7 +6,16 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { Buffer, MediaTypes, createFixer, fix, merge, mp4, ogg, webm } from "../dist/index.js";
-import { opusStream } from "../../ogg-tools/test/helpers/ogg.ts";
+import {
+  FLAG_BOS,
+  FLAG_CONTINUED,
+  FLAG_EOS,
+  buildPage,
+  opusHead,
+  opusStream,
+  opusTags,
+  paginate,
+} from "../../ogg-tools/test/helpers/ogg.ts";
 import {
   concat,
   mp4Chunks,
@@ -240,5 +249,156 @@ describe("merge: media type", () => {
   it("rejects an empty list", () => {
     assert.throws(() => merge([]), /No data to merge/);
     assert.throws(() => merge([new Uint8Array()]), /No data to merge/);
+  });
+});
+
+describe("merge: Ogg edge cases", () => {
+  const headers = [
+    buildPage({ flags: FLAG_BOS, sequence: 0, body: opusHead() }),
+    buildPage({ sequence: 1, body: opusTags() }),
+  ];
+  const fixedOutputs = (data: Uint8Array, cuts: number[]): Uint8Array[] =>
+    fixOutputs(splitAt(data, cuts));
+
+  it("counts the samples of every kind of Opus packet", () => {
+    // 960 samples per packet: SILK, Hybrid, CELT with 1, 2 (codes 1 and 2) and n (code 3) frames
+    const tocs = [[0x08], [0x68], [0xf8], [0x91], [0x92], [0x93, 0x02]];
+    const packets = Array.from({ length: 120 }, (_, i) => {
+      const packet = new Uint8Array(40 + ((i * 53) % 400)).fill(i & 0xff);
+      packet.set(tocs[i % tocs.length]);
+      return packet;
+    });
+    const data = concat([
+      ...headers,
+      ...paginate(packets, { firstSequence: 2, maxSegments: 5, eos: true }),
+    ]);
+    const random = prng(4);
+    for (let run = 0; run < 20; run++) {
+      const cuts = randomCuts(random, oggHeaderSize(data) + 1, data.length);
+      assertSameOgg(merge(fixedOutputs(data, cuts)), data, `run ${run}`);
+    }
+  });
+
+  it("keeps the granule positions when packets can't be understood", () => {
+    // Empty packets and code 3 packets without their frame count byte
+    const packets = Array.from({ length: 60 }, (_, i) =>
+      i % 7 === 3
+        ? new Uint8Array(0)
+        : i % 11 === 5
+          ? new Uint8Array([0x93])
+          : new Uint8Array(30).fill(0xf8),
+    );
+    const data = concat([
+      ...headers,
+      ...paginate(packets, { firstSequence: 2, maxSegments: 4, eos: true }),
+    ]);
+    const random = prng(5);
+    for (let run = 0; run < 20; run++) {
+      const cuts = randomCuts(random, oggHeaderSize(data) + 1, data.length);
+      assertSameOgg(merge(fixedOutputs(data, cuts)), data, `run ${run}`);
+    }
+  });
+
+  it("keeps the granule positions of other codecs", () => {
+    const otherCodec = [
+      buildPage({
+        flags: FLAG_BOS,
+        sequence: 0,
+        // An unknown codec: its header is the BOS page only
+        body: new TextEncoder().encode("UnknownCodecHeader"),
+      }),
+    ];
+    const packets = Array.from({ length: 30 }, (_, i) => new Uint8Array(100).fill(i));
+    const audio = paginate(packets, { firstSequence: 1, maxSegments: 3, eos: true });
+    const data = concat([...otherCodec, ...audio]);
+    // Granule positions are not rebased for other codecs: the outputs only repeat the header
+    const outputs = [
+      concat([...otherCodec, ...audio.slice(0, 4)]),
+      concat([...otherCodec, ...audio.slice(4)]),
+    ];
+    equal(merge(outputs), data);
+  });
+
+  it("ignores a continued packet whose beginning is missing in the first chunk", () => {
+    const orphan = buildPage({
+      flags: FLAG_CONTINUED,
+      sequence: 2,
+      granule: 960n,
+      body: new Uint8Array(10),
+    });
+    const packets = Array.from({ length: 20 }, () => new Uint8Array(30).fill(0xf8));
+    const audio = paginate(packets, {
+      firstSequence: 3,
+      maxSegments: 3,
+      granuleStart: 960n,
+      eos: true,
+    });
+    const data = concat([...headers, orphan, ...audio]);
+    const cut = headers[0].length + headers[1].length + orphan.length + audio[0].length + 5;
+    assertSameOgg(merge(fixedOutputs(data, [cut])), data, "orphan");
+  });
+
+  it("only drops the pages that carry the unfinished packet of the previous output", () => {
+    // The first output ends with an unfinished packet (two 255-byte segments)
+    const unfinished = buildPage({
+      sequence: 2,
+      granule: -1n,
+      lacing: [255, 255],
+      body: new Uint8Array(510).fill(7),
+    });
+    const first = concat([...headers, unfinished]);
+    const end = buildPage({
+      flags: FLAG_CONTINUED | FLAG_EOS,
+      sequence: 3,
+      granule: 960n,
+      body: new Uint8Array(10),
+    });
+    const carry = (body: Uint8Array, flags = 0) =>
+      buildPage({
+        flags,
+        granule: -1n,
+        sequence: 2,
+        lacing: Array.from({ length: body.length / 255 }, () => 255),
+        body,
+      });
+    // Not a page created by fix (a granule position): kept
+    const notCarried = buildPage({ sequence: 2, granule: 960n, body: new Uint8Array(10) });
+    assert.equal(ogg.parse(merge([first, concat([...headers, notCarried])])).pages.length, 4);
+    // Bigger than the unfinished packet: kept
+    const bigger = carry(new Uint8Array(765).fill(7));
+    assert.equal(ogg.parse(merge([first, concat([...headers, bigger, end])])).pages.length, 5);
+    // Same size, different content: kept
+    const different = carry(new Uint8Array(510).fill(8));
+    assert.equal(ogg.parse(merge([first, concat([...headers, different, end])])).pages.length, 5);
+    // The right pages: dropped
+    const carried = carry(new Uint8Array(510).fill(7));
+    equal(merge([first, concat([...headers, carried, end])]), concat([first, end]));
+    // Split on two pages
+    const split = [
+      carry(new Uint8Array(255).fill(7)),
+      carry(new Uint8Array(255).fill(7), FLAG_CONTINUED),
+    ];
+    equal(merge([first, concat([...headers, ...split, end])]), concat([first, end]));
+  });
+
+  it("rejects invalid sequences of outputs", () => {
+    const stream = opusStream({ packets: 20 });
+    const outputs = fixerOutputs(splitAt(stream.data, [oggHeaderSize(stream.data) + 300, 2000]));
+    // A first chunk without the header pages
+    assert.throws(
+      () =>
+        merge([outputs[1].subarray(oggHeaderSize(outputs[1])), outputs[1]], { mediaType: "ogg" }),
+      /The first chunk must start with the stream header pages/,
+    );
+    // Another OpusTags page after the audio pages
+    const last = outputs[outputs.length - 1];
+    assert.ok(ogg.parse(last).pages.some((page) => !page.isMetadata));
+    const otherTags = buildPage({ sequence: 1, body: opusTags("other") });
+    assert.throws(
+      () => merge([last, concat([headers[0], otherTags])]),
+      /Unexpected header page in chunk 2/,
+    );
+    // Data after the end of the stream
+    assert.throws(() => merge([stream.data, last]), /Chunk 2 comes after the end of the stream/);
   });
 });
