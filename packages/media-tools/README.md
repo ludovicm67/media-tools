@@ -99,12 +99,40 @@ For WebM and Ogg, mixing raw chunks and fixed outputs (other than the first chun
 Data dropped because nothing completes it (an incomplete trailing element, page or fragment of the last chunk) is
 reported with `onWarning(message)`. Merging chunks of different recordings throws.
 
+## Recover a chunk when the first one is lost
+
+Without the first chunk, `fix` can not be used. `recover` saves what can be saved from a later chunk: it resynchronizes on the first usable page, element or box, drops what is incomplete, and adds a header, either taken from another recording made with the same browser and settings (a "header donor"), or synthesized from what the data tells (codec, channels, frame size…) and from hints.
+Some audio is always lost (the data before the first usable point), but the rest plays.
+
+```js
+import { recover } from "@ludovicm67/media-tools";
+
+const { data, report, mediaType } = recover(chunk, {
+  mediaType, // optional: detected from the chunk (see `sniffMediaType`)
+  header, // optional: the first chunk of another recording, with the same browser and settings
+  hints, // optional: values for a synthesized header, e.g. `{ sampleRate: 44100 }` for AAC
+});
+```
+
+`report` tells where the header comes from (`"data"`, `"donor"` or `"synthesized"`), what was inferred from the data or guessed, the skipped, invalid and trailing bytes, the recovered and dropped frames, the duration, the warnings, and a `confidence`.
+`recover` throws an `Error` when the media type can not be detected or when nothing can be recovered.
+
+Limits, in short (see the README of each format for the details):
+
+- Ogg: only Opus can get a synthesized header; its pre-skip is a guess (312 samples).
+- WebM: Opus, VP8 and VP9 tracks can be synthesized; video is kept from its first keyframe on; a track with a single frame can not be identified.
+- MP4: Opus and AAC tracks can be synthesized; the AAC sampling rate can not be read from the data (48000 Hz is assumed, WebKit records at 44100 Hz: set `hints.sampleRate`); the samples of a `mdat` box without its `moof` box are lost.
+
+Tested in Chromium, Firefox and WebKit: every recovered chunk of real recordings made by these browsers decodes and plays, with a synthesized header and with a header donor.
+
 ## Exports
 
 - `createFixer({ mediaType?, debug? })`: create a stateful fixer (see above)
 - `merge(chunks, { mediaType?, debug?, onWarning? })`: merge the chunks of a recording into one file (see above)
 - `fix(prevChunk, brokenChunk, { mediaType?, debug? })`: fix a chunk by using the previous one
-- `detectMediaType(data)`: detect the media type (`"webm"`, `"ogg"` or `"mp4"`) from the first bytes of a file, or `undefined`
+- `detectMediaType(data, { headerless? })`: detect the media type (`"webm"`, `"ogg"` or `"mp4"`) from the first bytes of a file, or `undefined`; with `headerless: true`, also look for media structures anywhere in the data (see `sniffMediaType`)
+- `recover(chunk, { mediaType?, header?, hints?, debug? })`: make a chunk playable without the first chunk of the recording (see above)
+- `sniffMediaType(data, { limit? })`: find the first media structure in data without a header (an Ogg page with a valid CRC, a WebM Cluster or blocks, a MP4 `moof` box…): `{ mediaType, offset, confidence, evidence }`, or `undefined`
 - `MediaTypes`: an enum with the different media types
 - `mp4`: MP4 tools ([`@ludovicm67/mp4-tools`](https://www.npmjs.com/package/@ludovicm67/mp4-tools))
 - `ogg`: OGG tools ([`@ludovicm67/ogg-tools`](https://www.npmjs.com/package/@ludovicm67/ogg-tools))

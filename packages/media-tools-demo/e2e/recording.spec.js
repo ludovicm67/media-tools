@@ -2,7 +2,7 @@
 import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import { mp4, ogg, webm } from "@ludovicm67/media-tools";
+import { mp4, ogg, recover, webm } from "@ludovicm67/media-tools";
 
 /**
  * @typedef {"webm" | "ogg" | "mp4"} Format
@@ -270,6 +270,36 @@ test("records chunks that are fixed, stored and playable on their own", async ({
         expect.soft(decoded.error, `decoding ${file.name}`).toBeUndefined();
         expect.soft(decoded.duration ?? 0, `duration of ${file.name}`).toBeGreaterThan(0);
         fixedDuration += decoded.duration ?? 0;
+      });
+    }
+
+    // The raw chunks are recoverable without the first one (as if it was lost): what can be
+    // saved from each of them plays on its own
+    for (const [index, file] of debugFiles.entries()) {
+      if (index === 0) {
+        continue;
+      }
+      await test.step(`recover raw chunk ${index}: ${file.name}`, async () => {
+        let result;
+        try {
+          result = recover(file.content);
+        } catch (error) {
+          // A tiny last chunk (one or two codec frames) may not be identifiable
+          expect.soft(String(error), `recovering ${file.name}`).toMatch(/Nothing to recover/);
+          expect
+            .soft(index, `only the last chunk may be unrecoverable`)
+            .toBe(debugFiles.length - 1);
+          return;
+        }
+        expect.soft(result.mediaType, `media type of ${file.name}`).toBe(format);
+        if (result.report.frames < 5) {
+          return; // Too short to be decoded by some browsers
+        }
+        const decoded = await decodeInBrowser(page, result.data);
+        expect.soft(decoded.error, `decoding the recovered ${file.name}`).toBeUndefined();
+        expect
+          .soft(decoded.duration ?? 0, `duration of the recovered ${file.name}`)
+          .toBeGreaterThan(0);
       });
     }
 

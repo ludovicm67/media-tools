@@ -4,6 +4,7 @@ import * as webm from "@ludovicm67/webm-tools";
 
 // Export some utils
 import { Buffer, utils } from "@ludovicm67/media-tools-utils";
+import { sniffMediaType } from "./recover.js";
 
 import { mergeOggOutputs, startsWithOggBosPage } from "./lib/ogg-merge.js";
 
@@ -43,12 +44,17 @@ const startsWith = (data: Uint8Array, offset: number, bytes: number[]): boolean 
  * - MP4: starts with a `ftyp` box (`ftyp` at offset 4).
  *
  * Only the beginning of a file can be detected: a later chunk of a recording usually does not
- * start with these bytes.
+ * start with these bytes. With `{ headerless: true }`, if there is no header at the start, the
+ * data is searched for pages, Clusters, blocks or boxes (see `sniffMediaType`).
  *
  * @param data The first bytes of the file.
+ * @param options Options.
  * @returns The detected media type, or `undefined` if it is unknown.
  */
-export const detectMediaType = (data: Uint8Array): MediaTypeValue | undefined => {
+export const detectMediaType = (
+  data: Uint8Array,
+  options?: { headerless?: boolean },
+): MediaTypeValue | undefined => {
   if (startsWith(data, 0, [0x1a, 0x45, 0xdf, 0xa3])) {
     return MediaTypes.WEBM;
   }
@@ -58,7 +64,7 @@ export const detectMediaType = (data: Uint8Array): MediaTypeValue | undefined =>
   if (startsWith(data, 4, [0x66, 0x74, 0x79, 0x70])) {
     return MediaTypes.MP4;
   }
-  return undefined;
+  return options?.headerless ? sniffMediaType(data)?.mediaType : undefined;
 };
 
 const resolveMediaType = (
@@ -219,3 +225,12 @@ export const merge = (chunks: readonly Uint8Array[], options?: MergeOptions): Bu
 };
 
 export { mp4, ogg, webm, Buffer, utils };
+export { recover, sniffMediaType } from "./recover.js";
+export type {
+  RecoverHints,
+  RecoverOptions,
+  RecoverReport,
+  RecoverResult,
+  SniffOptions,
+  SniffResult,
+} from "./recover.js";
