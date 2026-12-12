@@ -124,6 +124,14 @@ This operation ensures that the structural integrity of the audio file is mainta
 
 ## Command line tool
 
-The `cli` folder contains a command line tool that can be used to fix or merge chunks.
+The package provides a `webm-tools` command line tool that can be used to fix or merge chunks, and to display the
+elements of a file (as text, or as JSON with `--json`):
+
+```sh
+npx @ludovicm67/webm-tools --help
+npx @ludovicm67/webm-tools fix first-chunk.webm second-chunk.webm -o second-chunk-fixed.webm
+npx @ludovicm67/webm-tools merge chunk-1.webm chunk-2.webm chunk-3.webm -o recording.webm
+npx @ludovicm67/webm-tools display recording.webm
+```
 
 Have a look at the [README of the CLI](./cli/README.md) for more information.

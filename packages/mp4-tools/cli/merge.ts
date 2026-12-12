@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
+import type { CommandOptions } from "@ludovicm67/media-tools-utils/dist/cli.js";
 import { Buffer, createFixer } from "../index.js";
 
 /**
@@ -12,29 +13,13 @@ import { Buffer, createFixer } from "../index.js";
  *
  * Merging files from different recordings (with a different `moov` box) is rejected.
  *
- * @param firstChunkPath Path to the first chunk of the file.
- * @param secondChunkPath Path to the second chunk of the file.
- * @param otherChunksPaths Other chunks to merge together.
+ * @param paths Paths of the chunks to merge, in order.
  * @param options Options from the CLI.
+ * @returns The merged file.
  */
-const merge = async (
-  firstChunkPath: string,
-  secondChunkPath: string,
-  otherChunksPaths: string[],
-  options: Record<string, unknown>,
-): Promise<void> => {
-  const debug = options.debug as boolean | undefined;
-  const outputPath = options.out as string;
-  const paths = [firstChunkPath, secondChunkPath, ...otherChunksPaths];
-
-  if (debug) {
-    console.info("Debug mode enabled");
-    console.log(`> First chunk path: ${firstChunkPath}`);
-    console.log(`> Second chunk path: ${secondChunkPath}`);
-    console.log(`> Other chunks paths: ${otherChunksPaths}`);
-    console.log(`> Output path: ${outputPath}`);
-    console.log("");
-  }
+const merge = async (paths: string[], options: CommandOptions): Promise<Buffer> => {
+  const { debug } = options;
+  const [firstChunkPath] = paths;
 
   const fixer = createFixer({ debug });
   let header: Buffer | null = null;
@@ -62,7 +47,7 @@ const merge = async (
     console.warn(`Warning: dropping ${fixer.rest.length} bytes of an incomplete trailing fragment`);
   }
 
-  await writeFile(outputPath, Buffer.concat([header, ...parts]));
+  return Buffer.concat([header, ...parts]);
 };
 
 export default merge;

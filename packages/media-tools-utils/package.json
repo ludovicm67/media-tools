@@ -37,10 +37,13 @@
     "clean": "rimraf dist/",
     "build": "pnpm run clean && pnpm run typings",
     "prepack": "pnpm run build",
-    "typecheck": "tsc --noEmit"
+    "test": "node --test \"test/**/*.test.ts\"",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"dist/**\" --test-coverage-lines=97 --test-coverage-branches=96 --test-coverage-functions=92 \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc -p test"
   },
   "dependencies": {
-    "buffer": "^6.0.3"
+    "buffer": "^6.0.3",
+    "commander": "^15.1.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

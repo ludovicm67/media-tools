@@ -2,23 +2,25 @@
 
 ## Getting Started
 
-Go to the previous directory and install the dependencies:
+The CLI is published as the `webm-tools` executable of the `@ludovicm67/webm-tools` package:
 
 ```sh
-# Go to the previous directory
-cd ../
+npx @ludovicm67/webm-tools --help
+```
+
+To run it from this repository, install the dependencies and build the packages at the root of the repository:
+
+```sh
 # Install the dependencies
 pnpm install
 # Build the packages
 pnpm run build
-# Go back to this directory
-cd -
 ```
 
-You can see if you are able to run the CLI by running:
+You can see if you are able to run the CLI by running (from the `packages/webm-tools` directory):
 
 ```sh
-node index.js --help
+node dist/cli/index.js --help
 ```
 
 You should get a similar output:
@@ -29,6 +31,7 @@ Usage: webm-tools [options] [command]
 A set of tools for working with WebM files
 
 Options:
+  -V, --version                                                   output the version number
   -h, --help                                                      display help for command
 
 Commands:
@@ -38,7 +41,12 @@ Commands:
   help [command]                                                  display help for command
 ```
 
-Replace `webm-tools` with `node index.js` in the `Usage` section to know how to run the commands.
+Replace `webm-tools` with `node dist/cli/index.js` in the `Usage` section to know how to run the commands.
+
+In case of error, the error message is printed on stderr and the exit code is 1.
+
+All commands accept `--debug` to show debug information.
+Use `-V` (or `--version`) to show the version of the CLI.
 
 ## Fixing the chunks
 
@@ -86,6 +94,18 @@ Arguments:
   file name   path to the WebM file
 
 Options:
+  --json      output machine-readable JSON
   --debug     show debug information
   -h, --help  display help for command
 ```
+
+It prints the decoded elements of the file, one per line (`start`/`end` for master elements, `tag` for the others),
+with the timestamps of the clusters and blocks.
+
+With `--json`, a JSON object is printed instead (debug information, if any, goes to stderr):
+
+- `size`: the size of the file;
+- `truncated`: whether the data ends in the middle of an element;
+- `elements`: the element tree, each element with `name`, `id` (hex), `type` (EBML type), `start`, `end`, and if relevant
+  `dataStart`, `dataSize`, `unknownSize`, `incomplete`, `value` (`bigint` values and dates as strings; the relative timestamp for blocks),
+  `track`, `keyframe`, `discardable` (blocks) and `children` (master elements).

@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { decode } from "../dist/index.js";
-import { loadRecording } from "./helpers/webm.ts";
+import { decode, type EBMLEvent } from "../dist/index.js";
+import { loadFixture, loadRecording } from "./helpers/webm.ts";
 
 const cli = fileURLToPath(new URL("../dist/cli/index.js", import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), "webm-tools-cli-"));
@@ -57,5 +57,184 @@ describe("CLI", () => {
       noHeader.stderr,
       /^Error: The previous chunk doesn't contain a complete WebM header/,
     );
+  });
+});
+
+interface DisplayedElement {
+  name: string;
+  id: string;
+  type: string | null;
+  start: number;
+  end: number;
+  dataStart?: number;
+  dataSize?: number;
+  unknownSize?: boolean;
+  incomplete?: boolean;
+  value?: number | string | null;
+  track?: number | null;
+  keyframe?: boolean;
+  children?: DisplayedElement[];
+}
+
+interface DisplayedFile {
+  size: number;
+  truncated: boolean;
+  elements: DisplayedElement[];
+}
+
+/** Rebuild the decoding events from the element tree. */
+const toEvents = (elements: DisplayedElement[]): [string, DisplayedElement][] =>
+  elements.flatMap((element): [string, DisplayedElement][] =>
+    element.children
+      ? [["start", element], ...toEvents(element.children), ["end", element]]
+      : [["tag", element]],
+  );
+
+const summarize = ([kind, tag]: EBMLEvent) => {
+  const value =
+    typeof tag.value === "bigint"
+      ? tag.value.toString()
+      : tag.value instanceof Date
+        ? tag.value.toISOString()
+        : tag.value;
+  return {
+    kind,
+    name: tag.name,
+    id: tag.tagStr,
+    start: tag.start,
+    end: tag.end,
+    ...(value === undefined ? {} : { value }),
+    ...(tag.track === undefined ? {} : { track: tag.track }),
+  };
+};
+
+const displayJSON = (path: string): DisplayedFile => {
+  const result = run("display", path, "--json");
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout) as DisplayedFile;
+};
+
+describe("CLI: general", () => {
+  test("shows the help with all the commands", () => {
+    const result = run("--help");
+    assert.equal(result.status, 0);
+    assert.match(result.stdout, /^Usage: webm-tools \[options\] \[command\]/);
+    assert.match(result.stdout, /-V, --version/);
+    assert.match(result.stdout, /fix \[options\] <previous chunk> <broken chunk>/);
+    assert.match(
+      result.stdout,
+      /merge \[options\] <first chunk> <second chunk> \[other chunks\.\.\.\]/,
+    );
+    assert.match(result.stdout, /display \[options\] <file name>/);
+    const display = run("display", "--help");
+    assert.match(display.stdout, /--json\s+output machine-readable JSON/);
+  });
+
+  test("shows the version of the package", () => {
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    for (const flag of ["-V", "--version"]) {
+      const result = run(flag);
+      assert.equal(result.status, 0);
+      assert.equal(result.stdout.trim(), pkg.version);
+    }
+  });
+
+  test("requires the output path", () => {
+    const result = run("fix", paths[0], paths[1]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /required option '-o, --out <output path>' not specified/);
+  });
+
+  test("merge --debug displays the decoded chunks", () => {
+    const out = join(dir, "merged-debug.webm");
+    const result = run("merge", ...paths, "-o", out, "--debug");
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^Debug mode enabled\n> First chunk path: /);
+    assert.match(result.stdout, /Decoded merged chunk/);
+    assert.ok(result.stdout.includes(`Writing merged file to file: '${out}'`));
+    assert.deepEqual(readFileSync(out), Buffer.concat(chunks.slice(0, 3)));
+  });
+
+  test("merge reports missing files", () => {
+    const result = run("merge", paths[0], join(dir, "missing.webm"), "-o", join(dir, "x.webm"));
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /^Error: ENOENT: .*missing\.webm/);
+  });
+});
+
+describe("CLI: display", () => {
+  test("prints one line per element, indented", () => {
+    const result = run("display", paths[0]);
+    assert.equal(result.status, 0, result.stderr);
+    const lines = result.stdout.trimEnd().split("\n");
+    assert.equal(lines[0], "start: EBML");
+    assert.equal(lines[1], "  tag: EBMLVersion");
+    assert.ok(lines.includes("end: EBML"));
+    assert.ok(
+      lines.some((line) => /^ {4}tag: SimpleBlock - track number 1, timestamp /.test(line)),
+    );
+    assert.equal(lines.length, decode(chunks[0]).decoded.length, "one line per decoding event");
+  });
+
+  test("--json matches the decode results of the library", () => {
+    for (const name of [
+      "chromium-audio.webm",
+      "chromium-av.webm",
+      "firefox-audio.webm",
+      "ffmpeg-multicluster.webm",
+    ]) {
+      const data = loadFixture(name);
+      const path = join(dir, name);
+      writeFileSync(path, data);
+      const json = displayJSON(path);
+      const decoded = decode(data);
+      assert.equal(json.size, data.length);
+      assert.equal(json.truncated, decoded.truncated);
+      assert.deepEqual(
+        toEvents(json.elements).map(([kind, element]) => ({
+          kind,
+          name: element.name,
+          id: element.id,
+          start: element.start,
+          end: element.end,
+          ...(element.value === undefined ? {} : { value: element.value }),
+          ...(element.track === undefined ? {} : { track: element.track }),
+        })),
+        decoded.decoded.map(summarize),
+      );
+    }
+  });
+
+  test("--json flags truncated data and incomplete elements", () => {
+    const json = displayJSON(paths[1]);
+    const decoded = decode(chunks[1]);
+    assert.equal(json.truncated, decoded.truncated);
+
+    const truncatedPath = join(dir, "truncated.webm");
+    writeFileSync(truncatedPath, chunks[0].subarray(0, chunks[0].length - 5));
+    const truncated = displayJSON(truncatedPath);
+    assert.equal(truncated.truncated, true);
+    const segment = truncated.elements.find((element) => element.name === "Segment");
+    assert.ok(segment);
+    assert.equal(segment.unknownSize, true);
+    assert.equal(segment.incomplete, true);
+  });
+
+  test("--debug keeps stdout machine-readable with --json", () => {
+    const result = run("display", paths[0], "--json", "--debug");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), displayJSON(paths[0]));
+    assert.equal(result.stderr, `Debug mode enabled\n> File path: ${paths[0]}\n\n`);
+  });
+
+  test("reports malformed data on stderr with a non-zero exit code", () => {
+    const garbage = join(dir, "garbage.webm");
+    writeFileSync(garbage, Buffer.from([0, 0, 0, 0, 1, 2, 3]));
+    for (const args of [[], ["--json"]]) {
+      const result = run("display", garbage, ...args);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /^Error: Invalid element ID/);
+    }
   });
 });

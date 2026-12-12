@@ -1,36 +1,33 @@
 #!/usr/bin/env node
-import { Command } from "commander";
-import fix from "./fix.js";
+import {
+  addFixCommand,
+  addMergeCommand,
+  createProgram,
+  readPackageVersion,
+  runProgram,
+} from "@ludovicm67/media-tools-utils/dist/cli.js";
+import { fix } from "../index.js";
 import merge from "./merge.js";
 
-const program = new Command();
+const program = createProgram({
+  name: "mp4-tools",
+  description: "A set of tools for working with MP4 files",
+  version: readPackageVersion(new URL("../../package.json", import.meta.url)),
+});
 
-program.name("mp4-tools").description("A set of tools for working with MP4 files");
+addFixCommand(program, {
+  description: "Fix a MP4 file using the previous chunk",
+  previousChunk: "path to the previous chunk (first chunk or previous fixed chunk)",
+  brokenChunk: "path to the MP4 file to fix (broken chunk)",
+  out: "path to export the fixed MP4 chunk to",
+  fix,
+});
 
-program
-  .command("fix")
-  .description("Fix a MP4 file using the previous chunk")
-  .argument("<previous chunk>", "path to the previous chunk (first chunk or previous fixed chunk)")
-  .argument("<broken chunk>", "path to the MP4 file to fix (broken chunk)")
-  .requiredOption("-o, --out <output path>", "path to export the fixed MP4 chunk to")
-  .option("--debug", "show debug information")
-  .action(fix);
-
-program
-  .command("merge")
-  .description(
+addMergeCommand(program, {
+  description:
     "Merge MP4 chunks of a single recording together (raw chunks and/or fixed chunks, in order). The first chunk should be a sane chunk.",
-  )
-  .argument("<first chunk>", "path to the first chunk of the file")
-  .argument("<second chunk>", "path to the second chunk of the file")
-  .argument("[other chunks...]", "other chunks to merge together")
-  .requiredOption("-o, --out <output path>", "path to export the merged MP4 file to")
-  .option("--debug", "show debug information")
-  .action(merge);
+  out: "path to export the merged MP4 file to",
+  merge,
+});
 
-try {
-  await program.parseAsync(process.argv);
-} catch (error) {
-  console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
-}
+await runProgram(program);
