@@ -13,12 +13,19 @@
       <select id="audioSource" disabled>
         <option value="no-device">No audio device found…</option>
       </select>
+      <label for="format"
+        >Format
+        <select id="format"></select>
+      </label>
+      <p id="formatInfo"></p>
       <label for="enableTranscriptions"
         ><input type="checkbox" id="enableTranscriptions" /> Enable transcriptions</label
       >
       <progress id="audioLevel" max="1" value="0"></progress>
       <button id="startBtn">Start</button>
       <button id="stopBtn">Stop</button>
+      <p id="status" role="status"></p>
+      <ul id="transcriptions"></ul>
     </div>
     <script src="main.js" type="module"></script>
   </body>

@@ -27,8 +27,9 @@ These options offer different trade-offs in terms of data management and resourc
 ## Start the demo
 
 ```sh
-# Install required dependencies
+# Install required dependencies (from the root of the repository)
 pnpm install
+pnpm run build
 # Start the demo: client and server
 pnpm start
 
@@ -38,14 +39,80 @@ docker compose up -d
 
 Then open https://localhost:5173/ in your browser.
 
-The backend will be available at http://localhost:3000/, and will be proxied here: https://localhost:5173/backend/
+The backend will be available at http://127.0.0.1:3000/, and will be proxied here: https://localhost:5173/backend/
+
+Both servers only listen on localhost.
+To test from another device of your network, start the dev server with `pnpm run dev --host` (and `pnpm run server` in another terminal).
 
 Once you start the recording, the audio data will be sent to the backend, and you will be able to get the files in the `records` folder.
 They are named in a way that will allow you to play them in the correct order by sorting them.
+For each chunk, two files are stored: `<userId>-<id>.<ext>` is the fixed chunk (playable on its own), and `debug-<userId>-<id>.<ext>` is the raw chunk, as emitted by the browser.
+
+### Options
+
+The page supports the following query parameters:
+
+| Parameter  | Values                                   | Description                                                                                                                                                              |
+| ---------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `format`   | `webm`, `ogg`, `mp4`                     | Recording format; can also be selected in the page. Default: the first one supported by the browser, in this order.                                                      |
+| `interval` | number of milliseconds (default: `5000`) | Duration of each chunk.                                                                                                                                                  |
+| `chunking` | `timeslice` (default), `requestData`     | How chunks are produced: `MediaRecorder.start(interval)`, or calling `MediaRecorder.requestData()` periodically. Chromium only emits MP4 audio data in `timeslice` mode. |
+| `debug`    | `1`                                      | Log debug information from the media-tools library.                                                                                                                      |
+
+### Formats
+
+| Format | MIME type                | Recorded by                         |
+| ------ | ------------------------ | ----------------------------------- |
+| WebM   | `audio/webm;codecs=opus` | Chromium-based browsers, Firefox    |
+| Ogg    | `audio/ogg;codecs=opus`  | Firefox                             |
+| MP4    | `audio/mp4`              | Safari (AAC), Chromium-based (Opus) |
+
+### Backend configuration
+
+The backend (`server.js`) can be configured using the following environment variables:
+
+- `HOST` (default: `127.0.0.1`) and `BACKEND_PORT` (default: `3000`)
+- `RECORDS_DIR`: where to store the files (default: the `records` folder of this package)
+- `MAX_FILE_SIZE`: maximum size of an uploaded file, in bytes (default: 25 MiB)
+- `WHISPER_URL` (default: `http://127.0.0.1:9000`) and `WHISPER_TIMEOUT_MS` (default: `60000`)
+
+## Tests
+
+The end-to-end tests use [Playwright](https://playwright.dev/).
+They start the backend and the app, record a few seconds of audio through the page with a fake microphone, and check the files stored by the backend:
+
+- one fixed and one raw file per chunk;
+- each fixed chunk has the expected structure (parsed with the library);
+- each fixed chunk can be decoded on its own by the browser that recorded it;
+- the fixed chunks contain all the recorded audio, without big overlaps.
+
+There is one Playwright project per browser and format:
+
+| Project                     | Browser  | Format | Notes                                                                                        |
+| --------------------------- | -------- | ------ | -------------------------------------------------------------------------------------------- |
+| `chromium-webm`             | Chromium | WebM   |                                                                                              |
+| `chromium-webm-requestdata` | Chromium | WebM   | Chunks produced with `requestData()`                                                         |
+| `chromium-mp4`              | Chromium | MP4    | Covers MP4 on Linux                                                                          |
+| `firefox-ogg`               | Firefox  | Ogg    |                                                                                              |
+| `firefox-webm`              | Firefox  | WebM   |                                                                                              |
+| `webkit-mp4`                | WebKit   | MP4    | Only on macOS: Playwright's WebKit has no `MediaRecorder` on Linux (`E2E_WEBKIT=1` to force) |
+| `backend`                   | none     |        | Backend API tests                                                                            |
+
+```sh
+# Install the browsers (once)
+pnpm exec playwright install chromium firefox webkit
+
+# Run all the tests (from this package, after `pnpm run build` at the root)
+pnpm test
+# Run a single project
+pnpm test --project firefox-ogg
+# Keep the recorded files (in `.e2e-records/`) for inspection
+E2E_KEEP_RECORDS=1 pnpm test --project chromium-mp4
+```
 
 ## How the chunks are fixed
 
-The audio format currently in use are WebM and MP4, which has become the standard today.
+The audio formats currently in use are WebM, Ogg and MP4, which have become the standard today.
 However, there's an issue with these audio chunks because they lack crucial metadata.
 This essential metadata is stored in the first chunk, so we need to replicate it in the other chunks.
 The challenge here is that we can't simply extract the header bytes and append them to all other chunks, as each chunk is not an independent "block".
@@ -66,9 +133,17 @@ Additionally, we need to transfer the last block of the first chunk, even if it'
 The proposed solution is to concatenate the header and the last block of the first chunk with the next chunk.
 This operation ensures that the structural integrity of the audio file is maintained, making it playable without causing confusion for the audio player.
 
+### Ogg
+
+Ogg is supported on Firefox.
+
+An Ogg file is a sequence of pages.
+With Opus, the first two pages are the `OpusHead` and `OpusTags` headers, and the next ones contain the audio data.
+The library copies the header pages of the first chunk at the beginning of the next chunks, as well as an incomplete page at the end of the previous chunk.
+
 ### MP4
 
-MP4 is supported on Safari.
+MP4 is supported on Safari and Chromium-based browsers.
 
 MP4 is based on the ISO Base Media File Format (ISOBMFF), which is a binary format consisting of boxes.
 

@@ -39,7 +39,7 @@ jobs:
       - name: Check formatting
         run: pnpm run format:check
 
-  tests:
+  unit-tests:
     runs-on: ubuntu-latest
 
     steps:
@@ -58,11 +58,77 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Initialize Playwright
-        run: pnpm --filter @ludovicm67/media-tools-demo exec playwright install --with-deps chromium
+      - name: Build
+        run: pnpm run build
 
-      - name: Run tests
-        run: pnpm run test
+      - name: Run library tests
+        run: pnpm -r --filter '!@ludovicm67/media-tools-demo' run test
+
+  e2e:
+    name: e2e (${{ matrix.project }})
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: backend
+            os: ubuntu-latest
+          - project: chromium-webm
+            browser: chromium
+            os: ubuntu-latest
+          - project: chromium-webm-requestdata
+            browser: chromium
+            os: ubuntu-latest
+          - project: chromium-mp4
+            browser: chromium
+            os: ubuntu-latest
+          - project: firefox-ogg
+            browser: firefox
+            os: ubuntu-latest
+          - project: firefox-webm
+            browser: firefox
+            os: ubuntu-latest
+          # Playwright's WebKit has no MediaRecorder on Linux
+          - project: webkit-mp4
+            browser: webkit
+            os: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up NodeJS
+        uses: actions/setup-node@v7
+        with:
+          node-version: "lts/*"
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Install Playwright browser
+        if: matrix.browser
+        run: pnpm --filter @ludovicm67/media-tools-demo exec playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Run e2e tests
+        run: pnpm --filter @ludovicm67/media-tools-demo exec playwright test --project ${{ matrix.project }}
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report-${{ matrix.project }}
+          path: |
+            packages/media-tools-demo/playwright-report/
+            packages/media-tools-demo/test-results/
+          retention-days: 14
 
   build:
     runs-on: ubuntu-latest
