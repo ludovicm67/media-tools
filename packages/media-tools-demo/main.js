@@ -314,7 +314,7 @@ const sendPendingChunks = async (s) => {
   }
 
   const rawBlob = new Blob(chunks, { type: s.mimeType });
-  const rawBuffer = await utils.blobToArrayBuffer(rawBlob);
+  const rawBuffer = await utils.blobToBuffer(rawBlob);
 
   const fixedChunk = s.fixer.push(rawBuffer);
 

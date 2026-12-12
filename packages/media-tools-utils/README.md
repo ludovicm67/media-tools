@@ -11,7 +11,10 @@ npm install @ludovicm67/media-tools-utils
 The following is exposed:
 
 - `Buffer`: Buffer that works on both Node.js and browsers
-- `utils.blobToArrayBuffer`: a function to convert a Blob to an ArrayBuffer
+- `utils.blobToBuffer(blob)` (also exported as `blobToBuffer`): convert a `Blob` (or anything with an
+  `arrayBuffer()` method, like a `File` or a `Response`) to a `Buffer`
+- `utils.blobToArrayBuffer(blob)`: deprecated alias of `blobToBuffer` (despite its name, it returns a `Buffer`),
+  that will be removed in the next major version
 
 ## Command line tools helper (Node.js only)
 
