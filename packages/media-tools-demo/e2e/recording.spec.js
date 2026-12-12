@@ -46,23 +46,38 @@ const structureChecks = {
     expect.soft(startedElements, "has a Tracks element").toContain("Tracks");
     expect.soft(startedElements, "has a Cluster").toContain("Cluster");
 
-    // Timecodes must increase without big gaps
-    const timeElements = decoded
-      .map(([, element]) => element)
-      .filter((element) => ["SimpleBlock", "Block", "Timecode"].includes(element.name ?? ""));
-    expect.soft(timeElements.length, "has blocks").toBeGreaterThan(0);
-    let lastTime = 0;
-    for (const { name, value } of timeElements) {
-      const timecode = Number(value);
-      const difference = timecode - lastTime;
-      expect
-        .soft(difference, `time difference before ${name} @ ${timecode} (previous: ${lastTime})`)
-        .toBeLessThan(100);
-      if (difference >= 100) {
-        break; // report only the first gap of the file
+    // Absolute block times (Cluster Timecode + block timestamp, which is
+    // relative to its Cluster) must start near 0 and increase without big
+    // gaps, for each track.
+    let clusterTimecode = 0;
+    let blocks = 0;
+    /** @type {Map<number, number>} */
+    const lastTimeByTrack = new Map();
+    for (const [type, element] of decoded) {
+      if (type !== "tag") {
+        continue;
       }
-      lastTime = timecode;
+      if (element.name === "Timecode") {
+        clusterTimecode = Number(element.value);
+        continue;
+      }
+      if (element.name !== "SimpleBlock" && element.name !== "Block") {
+        continue;
+      }
+      blocks += 1;
+      const track = Number(element.track ?? 0);
+      const time = clusterTimecode + Number(element.value);
+      const previous = lastTimeByTrack.get(track) ?? 0;
+      const difference = time - previous;
+      const where = `track ${track}, block @ ${time} ms (previous: ${previous} ms)`;
+      expect.soft(difference, `time goes backwards: ${where}`).toBeGreaterThanOrEqual(0);
+      expect.soft(difference, `time gap: ${where}`).toBeLessThan(100);
+      if (difference < 0 || difference >= 100) {
+        break; // report only the first problem of the file
+      }
+      lastTimeByTrack.set(track, time);
     }
+    expect.soft(blocks, "has blocks").toBeGreaterThan(0);
   },
 
   ogg: (content) => {
