@@ -39,6 +39,10 @@ interface BlockRef {
   tag: TagObject;
   track: number;
   rel: number;
+  /** Block in a BlockGroup: its BlockDuration (in timestamp units), if any. */
+  blockDuration?: number;
+  /** Block in a BlockGroup: its DiscardPadding (in nanoseconds), if any. */
+  discardPadding?: number;
 }
 
 interface ClusterRef {
@@ -80,23 +84,43 @@ const collectClusters = (events: EBMLEvent[]): ClusterRef[] => {
   const clusters: ClusterRef[] = [];
   const stack: TagObject[] = [];
   let cluster: ClusterRef | null = null;
+  // Block of the current BlockGroup, and the properties of the group
+  let groupBlock: BlockRef | null = null;
+  let groupProperties: Pick<BlockRef, "blockDuration" | "discardPadding"> = {};
   for (const [kind, tag] of events) {
     if (kind === "start") {
       if (tag.name === "Cluster") {
         cluster = { timecode: null, blocks: [] };
         clusters.push(cluster);
+      } else if (tag.name === "BlockGroup") {
+        groupBlock = null;
+        groupProperties = {};
       }
       stack.push(tag);
     } else if (kind === "end") {
       stack.pop();
       if (tag.name === "Cluster") {
         cluster = null;
+      } else if (tag.name === "BlockGroup" && groupBlock !== null) {
+        Object.assign(groupBlock, groupProperties);
+        groupBlock = null;
       }
     } else if (cluster !== null) {
-      if (tag.name === "Timecode" && stack[stack.length - 1]?.name === "Cluster") {
+      const parent = stack[stack.length - 1];
+      if (tag.name === "Timecode" && parent?.name === "Cluster") {
         cluster.timecode ??= tag;
       } else if (isRewritableBlock(tag, stack)) {
-        cluster.blocks.push({ tag, track: tag.track as number, rel: tag.value as number });
+        const block: BlockRef = { tag, track: tag.track as number, rel: tag.value as number };
+        cluster.blocks.push(block);
+        if (tag.name === "Block") {
+          groupBlock ??= block;
+        }
+      } else if (parent?.name === "BlockGroup" && typeof tag.value === "number") {
+        if (tag.name === "BlockDuration" && tag.value > 0) {
+          groupProperties.blockDuration = tag.value;
+        } else if (tag.name === "DiscardPadding") {
+          groupProperties.discardPadding = tag.value;
+        }
       }
     }
   }
@@ -110,6 +134,8 @@ interface TrackInfo {
   opus: Set<number>;
   /** Nanoseconds per timestamp unit. */
   timecodeScale: number;
+  /** `DefaultDuration` of the tracks that have one, in nanoseconds. */
+  defaultDurations: Map<number, number>;
 }
 
 /**
@@ -119,10 +145,16 @@ interface TrackInfo {
  * @returns Track information.
  */
 const getTrackInfo = (events: EBMLEvent[]): TrackInfo => {
-  const info: TrackInfo = { audio: new Set(), opus: new Set(), timecodeScale: 1_000_000 };
+  const info: TrackInfo = {
+    audio: new Set(),
+    opus: new Set(),
+    timecodeScale: 1_000_000,
+    defaultDurations: new Map(),
+  };
   let trackNumber: number | null = null;
   let trackType: number | null = null;
   let codecId: string | null = null;
+  let defaultDuration: number | null = null;
   for (const [kind, tag] of events) {
     switch (tag.name) {
       case "TrackEntry":
@@ -133,10 +165,14 @@ const getTrackInfo = (events: EBMLEvent[]): TrackInfo => {
           if (codecId === "A_OPUS") {
             info.opus.add(trackNumber);
           }
+          if (defaultDuration !== null) {
+            info.defaultDurations.set(trackNumber, defaultDuration);
+          }
         }
         trackNumber = null;
         trackType = null;
         codecId = null;
+        defaultDuration = null;
         break;
       case "TrackNumber":
         trackNumber = typeof tag.value === "number" ? tag.value : null;
@@ -146,6 +182,9 @@ const getTrackInfo = (events: EBMLEvent[]): TrackInfo => {
         break;
       case "CodecID":
         codecId = typeof tag.value === "string" ? tag.value : null;
+        break;
+      case "DefaultDuration":
+        defaultDuration = typeof tag.value === "number" && tag.value > 0 ? tag.value : null;
         break;
       case "TimecodeScale":
         if (typeof tag.value === "number" && tag.value > 0) {
@@ -246,6 +285,60 @@ export const getTrackHistory = (events: EBMLEvent[]): TrackHistory => {
     }
   }
   return { lastAbs, durations };
+};
+
+export interface MediaTiming {
+  /** Nanoseconds per timestamp unit. */
+  timecodeScale: number;
+  /**
+   * End of the media, in timestamp units: the latest end (timestamp + frame duration) of the
+   * complete blocks, or `null` if there is no complete block.
+   */
+  end: number | null;
+}
+
+/**
+ * Get the end of the media, from the complete blocks (a trailing incomplete block is ignored).
+ *
+ * The duration of the last frame of each track is, in order of preference: its `BlockDuration`, the
+ * duration read from the frame itself (Opus), the `DefaultDuration` of the track, the time between
+ * its last two frames, `fallbackDurations` (what is known about the previous data), or 0; its
+ * `DiscardPadding` is subtracted (like ffmpeg does).
+ *
+ * @param events Decoding events (the header must be included).
+ * @param fallbackDurations Frame durations to use for tracks with a single frame, in timestamp units.
+ * @returns The timing of the media.
+ */
+export const getMediaTiming = (
+  events: EBMLEvent[],
+  fallbackDurations?: Map<number, number>,
+): MediaTiming => {
+  const tracks = getTrackInfo(events);
+  const last = new Map<number, { abs: number; duration?: number; padding: number }>();
+  for (const { timecode, blocks } of collectClusters(events)) {
+    const clusterTimecode = typeof timecode?.value === "number" ? timecode.value : 0;
+    for (const block of blocks) {
+      const abs = clusterTimecode + block.rel;
+      const previous = last.get(block.track);
+      const defaultDuration = tracks.defaultDurations.get(block.track);
+      const duration =
+        block.blockDuration ??
+        getBlockDuration(block, tracks) ??
+        (defaultDuration !== undefined ? defaultDuration / tracks.timecodeScale : undefined) ??
+        (previous !== undefined && abs > previous.abs ? abs - previous.abs : undefined) ??
+        previous?.duration;
+      // Samples to discard at the end of the frame (the end of an Opus stream)
+      const padding = Math.max(0, (block.discardPadding ?? 0) / tracks.timecodeScale);
+      last.set(block.track, { abs, duration, padding });
+    }
+  }
+  let end: number | null = null;
+  for (const [track, { abs, duration, padding }] of last) {
+    const frameDuration = duration ?? fallbackDurations?.get(track) ?? 0;
+    const trackEnd = abs + Math.max(0, frameDuration - padding);
+    end = end === null ? trackEnd : Math.max(end, trackEnd);
+  }
+  return { timecodeScale: tracks.timecodeScale, end };
 };
 
 /**

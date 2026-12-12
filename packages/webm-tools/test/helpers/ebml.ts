@@ -42,7 +42,16 @@ export const ID = {
   Block: 0xa1,
   DiscardPadding: 0x75a2,
   Cues: 0x1c53bb6b,
+  CuePoint: 0xbb,
+  CueTime: 0xb3,
+  CueTrackPositions: 0xb7,
+  CueTrack: 0xf7,
+  CueClusterPosition: 0xf1,
   Tags: 0x1254c367,
+  DefaultDuration: 0x23e383,
+  BlockDuration: 0x9b,
+  ReferenceBlock: 0xfb,
+  CRC32: 0xbf,
 } as const;
 
 /**
@@ -265,14 +274,16 @@ export const ebmlHeader = (): Uint8Array =>
  * Info + Tracks elements (one Opus audio track per track number).
  *
  * @param trackNumbers Track numbers.
+ * @param duration Duration to write at the end of the Info element (8-byte float), if any.
  * @returns Bytes.
  */
-export const segmentInfoAndTracks = (trackNumbers: number[] = [1]): Uint8Array =>
+export const segmentInfoAndTracks = (trackNumbers: number[] = [1], duration?: number): Uint8Array =>
   concat(
     el(ID.Info, [
       uint(ID.TimecodeScale, 1000000),
       str(ID.MuxingApp, "test"),
       str(ID.WritingApp, "test"),
+      ...(duration === undefined ? [] : [float(ID.Duration, duration)]),
     ]),
     el(
       ID.Tracks,

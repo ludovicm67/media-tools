@@ -1,7 +1,8 @@
 import { Buffer } from "@ludovicm67/media-tools-utils";
 import { displayDecodedElements } from "./tools.js";
-import { parse, type ParseResult, type TagObject } from "./decoder.js";
-import { getTrackHistory, rewriteTimestamps } from "./timestamps.js";
+import { parse } from "./decoder.js";
+import { getMediaTiming, getTrackHistory, rewriteTimestamps } from "./timestamps.js";
+import { buildHeader, writeDurationElement } from "./layout.js";
 import { toBuffer } from "./utils.js";
 
 export interface LibOptions {
@@ -9,79 +10,19 @@ export interface LibOptions {
   debug?: boolean;
 }
 
-/** Segment ID followed by an 8-byte "unknown" size. */
-const SEGMENT_UNKNOWN_SIZE_HEADER = [
-  0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-];
+export interface FixOptions extends LibOptions {
+  /**
+   * Write the duration of the output in its header (`Info > Duration`), so that players know it
+   * (instead of `Infinity`) and can seek. Default: `true`.
+   */
+  duration?: boolean;
+}
 
 /** Cluster ID followed by an 8-byte "unknown" size, then a Timecode element (8-byte value: 0). */
 const CLUSTER_START = [
   0x1f, 0x43, 0xb6, 0x75, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xe7, 0x88, 0, 0, 0, 0, 0,
   0, 0, 0,
 ];
-
-/** Segment children that are not copied in the header of the fixed chunk (their content would be wrong). */
-const DROPPED_HEADER_ELEMENTS = new Set(["SeekHead", "Cues", "CRC-32"]);
-
-/**
- * Build the header (EBML header, Segment with an unknown size, Info, Tracks…) of a chunk.
- *
- * @internal
- * @param parsed Parse result of the chunk.
- * @returns The header bytes.
- * @throws {Error} If the chunk doesn't contain a complete header.
- */
-export const buildHeader = (parsed: ParseResult): Buffer => {
-  const { buffer, events } = parsed;
-  const stack: TagObject[] = [];
-  let ebml: TagObject | null = null;
-  let segment: TagObject | null = null;
-  const segmentChildren: TagObject[] = [];
-
-  for (const [kind, tag] of events) {
-    if (kind === "end") {
-      stack.pop();
-      continue;
-    }
-    const parent = stack[stack.length - 1];
-    if (parent === undefined) {
-      if (tag.name === "EBML" && ebml === null) {
-        ebml = tag;
-      } else if (tag.name === "Segment" && segment === null && ebml !== null) {
-        segment = tag;
-      }
-    } else if (parent === segment) {
-      if (tag.name === "Cluster") {
-        break;
-      }
-      segmentChildren.push(tag);
-    }
-    if (kind === "start") {
-      stack.push(tag);
-    }
-  }
-
-  const isComplete = (tag: TagObject): boolean => !tag.incomplete && tag.end <= buffer.length;
-  const children = segmentChildren.filter(
-    (tag) => isComplete(tag) && !DROPPED_HEADER_ELEMENTS.has(tag.name),
-  );
-  if (
-    ebml === null ||
-    !isComplete(ebml) ||
-    segment === null ||
-    !children.some((tag) => tag.name === "Tracks")
-  ) {
-    throw new Error(
-      "The previous chunk doesn't contain a complete WebM header (EBML header, Segment and Tracks)",
-    );
-  }
-
-  return Buffer.concat([
-    buffer.subarray(ebml.start, ebml.end),
-    Buffer.from(SEGMENT_UNKNOWN_SIZE_HEADER),
-    ...children.map((tag) => buffer.subarray(tag.start, tag.end)),
-  ]);
-};
 
 /**
  * Fix a chunk of a WebM recording (for example a `MediaRecorder` chunk) using the previous one,
@@ -106,9 +47,9 @@ export const buildHeader = (parsed: ParseResult): Buffer => {
 export const fix = (
   prevChunk: Uint8Array,
   brokenChunk: Uint8Array,
-  options?: LibOptions,
+  options?: FixOptions,
 ): Buffer => {
-  const { debug } = options || {};
+  const { debug, duration = true } = options || {};
   const prev = toBuffer(prevChunk);
   const next = toBuffer(brokenChunk);
 
@@ -119,7 +60,7 @@ export const fix = (
     console.log("");
   }
 
-  const header = buildHeader(parsedPrev);
+  const header = buildHeader(parsedPrev, duration);
   const carry = prev.subarray(parsedPrev.carryStart);
 
   // The trailing blocks of the previous chunk (or the first ones of the next chunk) may belong to
@@ -137,20 +78,23 @@ export const fix = (
     inOpenCluster && firstByte !== undefined && (firstByte < 0x10 || firstByte > 0x1f);
 
   const output = Buffer.concat([
-    header,
+    header.bytes,
     ...(needsCluster ? [Buffer.from(CLUSTER_START)] : []),
     carry,
     next,
   ]);
 
   const parsedOutput = parse(output);
+  const history = getTrackHistory(parsedPrev.events);
   rewriteTimestamps(output, parsedOutput.events, {
     unreliableFirstClusterTimecode: needsCluster,
-    history: {
-      ...getTrackHistory(parsedPrev.events),
-      clusterTimecode: Number(lastClusterTimecode?.value ?? 0),
-    },
+    history: { ...history, clusterTimecode: Number(lastClusterTimecode?.value ?? 0) },
   });
+  if (header.durationOffset !== null) {
+    // The timestamps start at 0: the duration is the end of the last complete frame
+    const { end } = getMediaTiming(parsedOutput.events, history.durations);
+    writeDurationElement(output, header.durationOffset, end);
+  }
   if (debug) {
     console.info("\nDecoded fixed chunk:");
     displayDecodedElements(parsedOutput.events);

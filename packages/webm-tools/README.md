@@ -16,9 +16,10 @@ The following is exposed:
 - `displayDecodedElements`: display the decoded elements using `console.log`
 - `display`: decode and display a WebM file
 - `fix`: the function to use to fix a chunk by using the previous one
+- `fixDuration`: set the duration of a whole recording, and make it seekable
 - `merge`: merge the raw chunks or the fixed outputs of a recording into one file
 - `WebMDecodeError`: the error thrown for invalid data
-- the TypeScript types `DecodeOptions`, `DecodeResult`, `EBMLEvent`, `TagObject`, `TagValue`, `SchemaInfo`, `LibOptions` and `MergeOptions`
+- the TypeScript types `DecodeOptions`, `DecodeResult`, `EBMLEvent`, `TagObject`, `TagValue`, `SchemaInfo`, `LibOptions`, `FixOptions`, `FixDurationOptions` and `MergeOptions`
 
 ## Fixing chunks with `fix`
 
@@ -43,7 +44,7 @@ The output is made of:
 
 1. the header of `prevChunk`: the EBML header, the Segment (written with an "unknown" size) and the
    elements that come before the first Cluster (Info, Tracks…), without SeekHead and Cues, as their
-   content would be wrong;
+   content would be wrong. The duration of the output is written in the Info element (see below);
 2. the trailing incomplete element of `prevChunk`, if any: its end is at the beginning of `brokenChunk`.
    If `prevChunk` ends inside a Cluster, a new Cluster is created to hold the blocks that belong to it.
    Nothing that is complete in `prevChunk` is copied again;
@@ -59,8 +60,61 @@ duplicates no frame: each frame is complete in exactly one of the outputs.
 The last element of an output can be incomplete (it is completed in the next output); players
 handle this fine.
 
+Each output has a Duration (`Info > Duration`, which MediaRecorder doesn't write): players show its
+real duration instead of `Infinity`, and can seek in it. It is the end of the last complete frame
+(its timestamp plus its duration: read from the Opus packet for Opus audio, else the `DefaultDuration`
+of the track or the time between the last two frames of the track); the trailing incomplete
+element doesn't count. There is no Duration when the output has no complete frame. Only the Info
+element changes: the media data is the same as without it. Use `fix(prev, next, { duration: false })`
+to leave the Info element as is.
+
 `fix` throws an `Error` if `prevChunk` doesn't contain a complete header (EBML header, Segment and
 Tracks), and a `WebMDecodeError` if the data is invalid.
+
+## Duration and seeking for a whole recording with `fixDuration`
+
+The WebM files written by MediaRecorder have no duration (players show `Infinity`) and no index.
+`fixDuration` fixes a whole recording: all its chunks, concatenated (what `new Blob(chunks)` gives).
+
+```js
+import { fixDuration } from "@ludovicm67/webm-tools";
+
+const chunks = [];
+mediaRecorder.addEventListener("dataavailable", async (event) => {
+  chunks.push(new Uint8Array(await event.data.arrayBuffer()));
+});
+mediaRecorder.addEventListener("stop", () => {
+  const file = fixDuration(Buffer.concat(chunks));
+  audio.src = URL.createObjectURL(new Blob([file], { type: "audio/webm" }));
+});
+```
+
+`fixDuration(file, options?)` returns a new `Buffer` (the input is not modified):
+
+- `Info > Duration` is written (or replaced), like `fix` does;
+- if the file is complete (it doesn't end in the middle of an element), the Segment and the
+  Clusters get a known size and, unless the `cues` option is `false`, a Cues element (an index of
+  the Clusters: one CuePoint per Cluster, for the first keyframe of the first video track, or else of
+  the first track) is added at the end of the Segment, with a SeekHead pointing to it (and to the
+  Info and Tracks elements) at its beginning;
+- if the file ends in the middle of an element, only the Duration is written (the Segment keeps an
+  unknown size, as Cues can't be put after an incomplete element);
+- the existing SeekHead and Cues are removed (their content would be wrong); the media data
+  (Clusters and blocks) and the timestamps are not changed.
+
+Applying it again gives the same result. The file is copied once (the header changes size).
+It throws an `Error` if the file doesn't contain a complete header (EBML header, Segment and
+Tracks), and a `WebMDecodeError` if the data is invalid.
+
+The outputs of `fix` can also be given to `fixDuration`: they already have a Duration, and they get
+Cues if they end on an element boundary. But `fix` doesn't add Cues itself: an output usually ends
+with an incomplete element (completed in the next output), after which nothing can be added.
+
+### Browser support
+
+Checked with `test/scripts/browser-duration.ts` (Playwright: Chromium, Firefox and WebKit), which
+loads files in an `<audio>` element and reports their `duration`, their `seekable` ranges and
+whether seeking and playing from there works. See [the results](#browser-results).
 
 ## Merging chunks with `merge`
 
@@ -172,6 +226,9 @@ The tests use the fixtures in `test/fixtures`, generated by `test/fixtures/gener
 When `ffprobe` and `mkvinfo` are installed, the fixed chunks are also validated with them.
 The header donors used by the `recover` tests (`test/fixtures/*-donor.webm`) are generated by
 `packages/media-tools/test/scripts/generate-recover-fixtures.ts`.
+
+`test/scripts/browser-duration.ts` checks the duration and seeking in real browsers (it is not run by
+the test suite: see the comment at its top).
 
 ## How the chunks are fixed
 
