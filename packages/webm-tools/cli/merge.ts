@@ -1,5 +1,5 @@
-import { writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { Buffer } from "node:buffer";
+import { readFile, writeFile } from "node:fs/promises";
 import { decode } from "../lib/decoder.js";
 import { displayDecodedElements } from "../lib/tools.js";
 
@@ -30,33 +30,27 @@ const merge = async (
     console.log("");
   }
 
-  const firstChunk = await readFile(firstChunkPath);
-  const { decoded } = decode(firstChunk as unknown as Buffer);
+  const chunks = await Promise.all(
+    [firstChunkPath, secondChunkPath, ...otherChunksPaths].map((path) => readFile(path)),
+  );
+
   if (debug) {
     console.info("\nDecoded first chunk:");
-    displayDecodedElements(decoded);
+    displayDecodedElements(decode(chunks[0]).decoded);
     console.log("");
   }
 
-  const otherChunks: Buffer[] = [];
-  const secondChunk = await readFile(secondChunkPath);
-  otherChunks.push(secondChunk as unknown as Buffer);
-  for (const otherChunkPath of otherChunksPaths) {
-    const otherChunk = await readFile(otherChunkPath);
-    otherChunks.push(otherChunk as unknown as Buffer);
-  }
+  const newFile = Buffer.concat(chunks);
 
-  const newFile = Buffer.concat([firstChunk as unknown as Buffer, ...otherChunks]);
-  const { decoded: newFileDecoded } = decode(newFile as unknown as Buffer);
   if (debug) {
-    console.info("\nDecoded merged chunk (if it looks great, the merge was sucessful):");
-    displayDecodedElements(newFileDecoded);
+    console.info("\nDecoded merged chunk (if it looks great, the merge was successful):");
+    displayDecodedElements(decode(newFile).decoded);
     console.log("");
 
     console.info(`\nWriting merged chunk to file: '${outputPath}'`);
   }
 
-  writeFileSync(outputPath, newFile);
+  await writeFile(outputPath, newFile);
 };
 
 export default merge;

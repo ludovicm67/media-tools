@@ -1,5 +1,4 @@
-import { writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { fix as fixWebMChunk } from "../lib/index.js";
 
 /**
@@ -27,12 +26,14 @@ const fix = async (
     console.log("");
   }
 
-  const prevChunk = (await readFile(prevChunkPath)) as unknown as Buffer;
-  const brokenChunk = (await readFile(brokenChunkPath)) as unknown as Buffer;
+  const [prevChunk, brokenChunk] = await Promise.all([
+    readFile(prevChunkPath),
+    readFile(brokenChunkPath),
+  ]);
 
   const newFile = fixWebMChunk(prevChunk, brokenChunk, { debug });
 
-  writeFileSync(outputPath, newFile);
+  await writeFile(outputPath, newFile);
 };
 
 export default fix;

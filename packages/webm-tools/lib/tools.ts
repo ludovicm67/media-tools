@@ -6,7 +6,9 @@ import type { EBMLEvent } from "./decoder.js";
  * @param milliseconds Milliseconds to format
  * @returns Formatted string
  */
-const formatMilliseconds = (milliseconds: number): string => {
+const formatMilliseconds = (value: number): string => {
+  const sign = value < 0 ? "-" : "";
+  let milliseconds = Math.abs(value);
   const hours = Math.floor(milliseconds / 3600000); // 1 hour = 3600000 milliseconds
   milliseconds = milliseconds % 3600000;
 
@@ -22,7 +24,7 @@ const formatMilliseconds = (milliseconds: number): string => {
   const secondsString = String(seconds).padStart(2, "0");
   const nanosecondsString = String(nanoseconds).padStart(9, "0");
 
-  return `${hoursString}:${minutesString}:${secondsString}.${nanosecondsString}`;
+  return `${sign}${hoursString}:${minutesString}:${secondsString}.${nanosecondsString}`;
 };
 
 export const displayDecodedElements = (decodedElements: EBMLEvent[]): void => {
@@ -41,12 +43,17 @@ export const displayDecodedElements = (decodedElements: EBMLEvent[]): void => {
 
     switch (element.name) {
       case "Timecode":
-        additionalInfo = `timestamp ${formatMilliseconds(element.value as number)}`;
-        lastTimecodeValue = element.value as number;
+        if (kind === "tag") {
+          lastTimecodeValue = Number(element.value);
+          additionalInfo = `timestamp ${formatMilliseconds(lastTimecodeValue)}`;
+        }
         break;
       case "SimpleBlock":
       case "Block":
-        additionalInfo = `track number ${element.track}, timestamp ${formatMilliseconds(lastTimecodeValue + (element.value as number))}`;
+        additionalInfo =
+          typeof element.value === "number"
+            ? `track number ${element.track}, timestamp ${formatMilliseconds(lastTimecodeValue + element.value)}`
+            : "invalid block header";
         break;
       default:
         break;
