@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 /**
  * Manual check (not run by the test suite nor in CI): play the outputs of `recover` in Chromium,
  * Firefox and WebKit (Playwright), and check that `decodeAudioData` succeeds with the expected

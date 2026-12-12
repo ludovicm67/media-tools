@@ -110,6 +110,54 @@ describe("sniffMediaType", () => {
     assert.equal(sniffMediaType(Buffer.concat([garbage, chunk]), { limit: 10 }), undefined);
   });
 
+  it("rejects what only looks like the structures of a format", () => {
+    const sniff = (...parts: (number[] | string | Uint8Array)[]) =>
+      sniffMediaType(
+        Buffer.concat(
+          parts.map((p) => (typeof p === "string" ? Buffer.from(p, "latin1") : Buffer.from(p))),
+        ),
+      );
+    const padding = Array.from({ length: 40 }, () => 0x20);
+    // Ogg: truncated fixed header or segment table (medium), unknown flags, bad CRC
+    assert.equal(sniff("OggS", [0, 0, 1, 2])?.confidence, "medium");
+    assert.equal(
+      sniff(
+        "OggS",
+        [0, 2],
+        Array.from({ length: 20 }, () => 0),
+        [10],
+        [1, 2],
+      )?.confidence,
+      "medium",
+    );
+    assert.equal(
+      sniff(
+        "OggS",
+        [0, 8],
+        Array.from({ length: 21 }, () => 0),
+        [0],
+        padding,
+      ),
+      undefined,
+    );
+    const page = Buffer.from(recordings.ogg.chunks[2]);
+    page[30] ^= 0xff;
+    assert.notEqual(sniffMediaType(page)?.offset, 0);
+    // MP4: moof without mfhd, mdat that does not end the data, ftyp with an invalid brand
+    const u32 = (n: number) => [n >>> 24, (n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+    assert.equal(sniff(u32(24), "moof", u32(16), "mfhx", padding), undefined);
+    assert.equal(sniff(u32(16), "mdat", padding), undefined);
+    assert.equal(sniff(u32(16), "ftyp", [1, 2, 3, 4], padding), undefined);
+    assert.deepEqual(sniff(u32(16), "styp", "msdh", u32(0), padding)?.evidence, "styp box");
+    // WebM: EBML header too large, Cluster with an invalid size, Cluster with a CRC-32
+    assert.equal(sniff([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0, 0, 0, 0, 0, 1, 0], padding), undefined);
+    assert.equal(sniff([0x1f, 0x43, 0xb6, 0x75, 0x00], padding), undefined);
+    assert.deepEqual(
+      sniff([0x1f, 0x43, 0xb6, 0x75, 0x81, 0xbf, 0x84, 1, 2, 3, 4, 0xe7, 0x81, 0], padding),
+      { mediaType: "webm", offset: 0, confidence: "high", evidence: "Cluster" },
+    );
+  });
+
   it("returns undefined on random data", () => {
     const random = prng(7);
     for (let n = 0; n < 20; n++) {
