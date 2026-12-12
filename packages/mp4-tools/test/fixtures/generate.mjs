@@ -31,9 +31,9 @@ const recordingDurationMs = 4000;
 const timesliceMs = 500;
 
 const recordWithWebKit = async () => {
-  // Playwright is a dependency of the demo package, not of this package.
+  // Playwright (`@playwright/test`) is a dependency of the demo package, not of this package.
   const require = createRequire(join(fixturesDir, "../../../media-tools-demo/package.json"));
-  const { webkit } = require("playwright");
+  const { webkit } = require("@playwright/test");
 
   const html = `<!doctype html><html><body><script>
     window.record = async (durationMs, timesliceMs) => {
