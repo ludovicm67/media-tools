@@ -3,20 +3,17 @@
   "version": "0.0.0",
   "private": true,
   "description": "Root package to handle all media-tools packages",
-  "workspaces": [
-    "packages/*"
-  ],
   "type": "module",
   "scripts": {
     "lint": "oxlint",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
-    "pretest": "npm run build --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present",
-    "clean": "npm run clean --workspaces --if-present",
+    "pretest": "pnpm run build",
+    "test": "pnpm -r run test",
+    "clean": "pnpm -r run clean",
     "release": "changeset publish",
     "prepare": "husky",
-    "build": "npm run clean && npm run build --workspaces --if-present"
+    "build": "pnpm -r run build"
   },
   "devDependencies": {
     "@changesets/cli": "^3.1.0",
@@ -30,5 +27,6 @@
       "oxfmt",
       "oxlint --fix"
     ]
-  }
+  },
+  "packageManager": "pnpm@12.29.0"
 }

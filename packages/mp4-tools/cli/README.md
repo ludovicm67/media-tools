@@ -8,9 +8,9 @@ Go to the previous directory and install the dependencies:
 # Go to the previous directory
 cd ../
 # Install the dependencies
-npm install
+pnpm install
 # Build the packages
-npm run build
+pnpm run build
 # Go back to this directory
 cd -
 ```

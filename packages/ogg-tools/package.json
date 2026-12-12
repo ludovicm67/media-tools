@@ -36,11 +36,11 @@
   "scripts": {
     "typings": "tsc",
     "clean": "rimraf dist/",
-    "build": "npm run typings",
-    "prepack": "npm run build"
+    "build": "pnpm run clean && pnpm run typings",
+    "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@ludovicm67/media-tools-utils": "^1.0.0",
+    "@ludovicm67/media-tools-utils": "workspace:^",
     "commander": "^15.1.0"
   },
   "devDependencies": {

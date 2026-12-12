@@ -34,14 +34,14 @@
   "scripts": {
     "typings": "tsc",
     "clean": "rimraf *.tgz dist/",
-    "build": "npm run clean && npm run typings",
-    "prepack": "npm run build"
+    "build": "pnpm run clean && pnpm run typings",
+    "prepack": "pnpm run build"
   },
   "dependencies": {
-    "@ludovicm67/media-tools-utils": "^1.0.0",
-    "@ludovicm67/mp4-tools": "^1.0.0",
-    "@ludovicm67/ogg-tools": "^1.0.0",
-    "@ludovicm67/webm-tools": "^1.0.0",
+    "@ludovicm67/media-tools-utils": "workspace:^",
+    "@ludovicm67/mp4-tools": "workspace:^",
+    "@ludovicm67/ogg-tools": "workspace:^",
+    "@ludovicm67/webm-tools": "workspace:^",
     "buffer": "^6.0.3"
   },
   "devDependencies": {

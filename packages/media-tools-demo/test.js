@@ -61,8 +61,8 @@ const gotoWhenReady = async (page, url, timeoutMs = 60000) => {
 };
 
 /**
- * Terminate the whole `npm run start` process tree (npm -> run-p -> vite/node),
- * not just the top-level npm process. Relies on the child being spawned as a
+ * Terminate the whole `pnpm run start` process tree (pnpm -> run-p -> vite/node),
+ * not just the top-level pnpm process. Relies on the child being spawned as a
  * process-group leader (`detached: true`).
  *
  * @param {import("node:child_process").ChildProcess} app
@@ -139,7 +139,7 @@ const main = async () => {
   const backendPort = await getFreePort();
   const url = `https://localhost:${vitePort}/`;
 
-  const app = spawn("npm", ["run", "start"], {
+  const app = spawn("pnpm", ["run", "start"], {
     cwd: currentDir,
     env: { ...process.env, VITE_PORT: String(vitePort), BACKEND_PORT: String(backendPort) },
     detached: true, // own process group, so stopApp() can kill the whole tree
