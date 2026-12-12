@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 
 export { Command };
 
@@ -145,13 +145,52 @@ export const logDebugInfo = (
 };
 
 /** Configuration of a `fix` command, see {@link addFixCommand}. */
+/** Values to use in a header that has to be synthesized, from the command line options. */
+export interface RecoverCommandHints {
+  /** `--channels <count>`. */
+  channels?: number;
+  /** `--sample-rate <hz>`. */
+  sampleRate?: number;
+}
+
+/** Options given to {@link FixRecoverConfig.recover}. */
+export interface RecoverCommandOptions extends CommandOptions {
+  /** A header donor: the `--header <file>` option, or a chunk that was already recovered. */
+  header?: Buffer;
+  hints: RecoverCommandHints;
+}
+
+/** What the `recover` function of a format reports (the fields used by the command). */
+export interface RecoverCommandReport {
+  /** Where the header comes from. */
+  header: "data" | "donor" | "synthesized";
+  /** Number of recovered frames. */
+  frames: number;
+  /** Number of dropped frames. */
+  droppedFrames: number;
+  /** Duration of the recovered audio, in seconds (0 if unknown). */
+  duration: number;
+  confidence: "high" | "medium" | "low";
+  warnings: string[];
+}
+
+/** How to fix chunks without the first chunk of the recording. */
+export interface FixRecoverConfig {
+  /** Whether the chunk starts with the header of the recording (like a first chunk). */
+  hasHeader: (chunk: Buffer) => boolean;
+  /** Build a file playable on its own from a chunk alone. */
+  recover: (
+    chunk: Buffer,
+    options: RecoverCommandOptions,
+  ) => { data: Uint8Array; report: RecoverCommandReport };
+}
+
+/** Configuration of a `fix` command, see {@link addFixCommand}. */
 export interface FixCommandConfig {
   /** Description of the command. */
   description: string;
-  /** Description of the `<previous chunk>` argument. */
-  previousChunk: string;
-  /** Description of the `<broken chunk>` argument. */
-  brokenChunk: string;
+  /** Description of the `<chunks...>` argument. */
+  chunks: string;
   /** Description of the `--out` option. */
   out: string;
   /** Fix the broken chunk using the previous one. */
@@ -164,7 +203,15 @@ export interface FixCommandConfig {
    *          Default: the first chunk as is, then chained calls to `fix` (`prev = fix(prev, next)`).
    */
   fixRecording?: (chunks: Buffer[], options: CommandOptions) => (Uint8Array | null)[];
+  /**
+   * Fix chunks without the first chunk of the recording: a chunk alone, or chunks that come after
+   * a lost first chunk. Adds the `--header`, `--channels` and `--sample-rate` options.
+   */
+  recover?: FixRecoverConfig;
 }
+
+const toBuffer = (data: Uint8Array): Buffer =>
+  Buffer.isBuffer(data) ? data : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 
 /**
  * Fix all the raw chunks of a recording by chaining calls to `fix`: the first chunk is kept as is,
@@ -184,9 +231,7 @@ export const chainFix = (
   let previous: Buffer | undefined;
   for (const chunk of chunks) {
     const fixed = previous ? fix(previous, chunk, options) : chunk;
-    previous = Buffer.isBuffer(fixed)
-      ? fixed
-      : Buffer.from(fixed.buffer, fixed.byteOffset, fixed.byteLength);
+    previous = toBuffer(fixed);
     outputs.push(previous);
   }
   return outputs;
@@ -223,87 +268,210 @@ export const outputPaths = (inputs: readonly string[], outDir: string): string[]
 };
 
 /**
+ * Parse a positive integer option value.
+ *
+ * @param value The value given on the command line.
+ * @returns The integer.
+ * @throws {InvalidArgumentError} If the value is not a positive integer.
+ */
+export const parsePositiveInteger = (value: string): number => {
+  const number = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number <= 0) {
+    throw new InvalidArgumentError("Not a positive integer.");
+  }
+  return number;
+};
+
+const HEADER_SOURCES: Record<RecoverCommandReport["header"], string> = {
+  data: "found in the chunk",
+  donor: "copied from the donor",
+  synthesized: "synthesized from the data",
+};
+
+/**
+ * Describe what was recovered from a chunk, in one line.
+ *
+ * @param path Path of the chunk.
+ * @param report Report of the recovery.
+ * @returns The description.
+ */
+export const describeRecovery = (path: string, report: RecoverCommandReport): string => {
+  const frames = `${report.frames} frame${report.frames === 1 ? "" : "s"}`;
+  const dropped = report.droppedFrames > 0 ? `, ${report.droppedFrames} dropped` : "";
+  const duration = report.duration > 0 ? `${report.duration.toFixed(2)} s, ` : "";
+  return `Recovered '${path}' (${duration}${frames}${dropped}): header ${HEADER_SOURCES[report.header]}, confidence: ${report.confidence}`;
+};
+
+/** Options of a `fix` command. */
+interface FixCommandOptions extends CommandOptions {
+  out?: string;
+  outDir?: string;
+  header?: string;
+  channels?: number;
+  sampleRate?: number;
+}
+
+/**
  * Add a `fix` command:
  *
+ * - `fix <broken chunk> -o <output path>`: recover a chunk alone, without the first chunk of the
+ *   recording (if the format supports it, see {@link FixCommandConfig.recover});
  * - `fix <previous chunk> <broken chunk> -o <output path>`: fix one chunk using the previous one
  *   (the first chunk of the recording, or the previous output of `fix`);
  * - `fix <first chunk> <second chunk> [other chunks...] --out-dir <directory>`: fix all the raw
  *   chunks of a recording, in order, and write one playable file per chunk in the directory,
  *   with the file name of the chunk.
  *
+ * When the first chunk given has no header (the first chunk of the recording is lost) and the
+ * format supports it, each chunk is recovered on its own; the header of the first recovered
+ * chunk (or the `--header` donor) is used for the next ones.
+ *
  * @param program The program.
  * @param config Configuration of the command.
  * @returns The command.
  */
-export const addFixCommand = (program: Command, config: FixCommandConfig): Command =>
-  program
+export const addFixCommand = (program: Command, config: FixCommandConfig): Command => {
+  const command = program
     .command("fix")
     .description(config.description)
-    .argument("<previous chunk>", config.previousChunk)
-    .argument("<broken chunk>", config.brokenChunk)
-    .argument(
-      "[other chunks...]",
-      "next raw chunks of the recording, in order (with --out-dir: all the chunks are fixed)",
-    )
+    .argument("<chunks...>", config.chunks)
     .option("-o, --out <output path>", config.out)
     .option(
       "-d, --out-dir <directory>",
       "fix all the chunks of the recording, and write one playable file per chunk in this directory (with the name of the chunk)",
-    )
+    );
+  const { recover } = config;
+  if (recover) {
+    command
+      .option(
+        "--header <file>",
+        "header donor, to recover chunks without the first chunk of the recording: the first chunk of another recording made with the same browser and settings (default: a header is synthesized from the data)",
+      )
+      .option(
+        "--channels <count>",
+        "number of audio channels of a synthesized header (default: read from the data)",
+        parsePositiveInteger,
+      )
+      .option(
+        "--sample-rate <hz>",
+        "audio sample rate of a synthesized header (default: 48000)",
+        parsePositiveInteger,
+      );
+  }
+  return command
     .option("--debug", "show debug information")
-    .action(
-      async (
-        prevChunkPath: string,
-        brokenChunkPath: string,
-        otherChunksPaths: string[],
-        options: CommandOptions & { out?: string; outDir?: string },
-      ) => {
-        const { debug, out, outDir } = options;
-        if ((out === undefined) === (outDir === undefined)) {
-          throw new Error(
-            "One of the '-o, --out <output path>' (one chunk) or '-d, --out-dir <directory>' (all chunks) options is required",
-          );
-        }
+    .action(async (chunkPaths: string[], options: FixCommandOptions) => {
+      const { debug, out, outDir } = options;
+      if ((out === undefined) === (outDir === undefined)) {
+        throw new Error(
+          "One of the '-o, --out <output path>' (one chunk) or '-d, --out-dir <directory>' (all chunks) options is required",
+        );
+      }
+      if (out !== undefined && chunkPaths.length > 2) {
+        throw new Error(
+          "To fix more than one chunk, use '-d, --out-dir <directory>' instead of '-o, --out <output path>'",
+        );
+      }
+      if (!recover && chunkPaths.length < 2) {
+        throw new Error(
+          "The previous chunk is required: give the previous chunk (first chunk of the recording, or previous output of fix), then the chunk to fix",
+        );
+      }
+      const outputs = outDir === undefined ? [] : outputPaths(chunkPaths, outDir);
+      logDebugInfo(options, [
+        ...(out === undefined
+          ? [["Chunks", chunkPaths.join(", ")] as [string, string]]
+          : chunkPaths.map((path, i): [string, string] => [
+              i < chunkPaths.length - 1 ? "Previous chunk path" : "Broken chunk path",
+              path,
+            ])),
+        out === undefined ? ["Output directory", outDir] : ["Output path", out],
+        ...(options.header === undefined
+          ? []
+          : [["Header donor", options.header] as [string, string]]),
+      ]);
 
-        if (out !== undefined) {
-          if (otherChunksPaths.length > 0) {
-            throw new Error(
-              "To fix more than one chunk, use '-d, --out-dir <directory>' instead of '-o, --out <output path>'",
-            );
-          }
-          logDebugInfo(options, [
-            ["Previous chunk path", prevChunkPath],
-            ["Broken chunk path", brokenChunkPath],
-            ["Output path", out],
-          ]);
-          const [prevChunk, brokenChunk] = await readInputs([prevChunkPath, brokenChunkPath]);
-          const output = config.fix(prevChunk, brokenChunk, { debug });
-          await writeOutput(out, output, { debug, label: "fixed chunk" });
-          return;
-        }
+      const [chunks, donor] = await Promise.all([
+        readInputs(chunkPaths),
+        options.header === undefined ? undefined : readFile(options.header),
+      ]);
+      const hints: RecoverCommandHints = {
+        ...(options.channels === undefined ? {} : { channels: options.channels }),
+        ...(options.sampleRate === undefined ? {} : { sampleRate: options.sampleRate }),
+      };
+      const recoveryOptionsGiven = donor !== undefined || Object.keys(hints).length > 0;
 
-        const inputPaths = [prevChunkPath, brokenChunkPath, ...otherChunksPaths];
-        const outputs = outputPaths(inputPaths, outDir as string);
-        logDebugInfo(options, [
-          ["Chunks", inputPaths.join(", ")],
-          ["Output directory", outDir],
-        ]);
-        const chunks = await readInputs(inputPaths);
-        const fixed = config.fixRecording
-          ? config.fixRecording(chunks, { debug })
-          : chainFix(chunks, config.fix, { debug });
-        await mkdir(outDir as string, { recursive: true });
-        for (const [i, data] of fixed.entries()) {
-          if (data === null || data.length === 0) {
-            console.warn(
-              `Skipping '${inputPaths[i]}': it does not give a playable file on its own`,
-            );
+      // Without the first chunk of the recording: recover each chunk on its own
+      if (recover && (chunks.length === 1 || !recover.hasHeader(chunks[0]))) {
+        const warnings = new Set<string>();
+        const recovered: ({ data: Uint8Array; report: RecoverCommandReport } | null)[] = [];
+        let header: Buffer | undefined = donor;
+        for (const [i, chunk] of chunks.entries()) {
+          // With -o, the previous chunk is only used as a header donor
+          if (outDir === undefined && i < chunks.length - 1 && header !== undefined) {
+            recovered.push(null);
             continue;
           }
-          await writeOutput(outputs[i], data, { debug, label: "fixed chunk" });
+          try {
+            const result = recover.recover(chunk, { debug, header, hints });
+            recovered.push(result);
+            header ??= toBuffer(result.data);
+            for (const warning of result.report.warnings) warnings.add(warning);
+          } catch (error) {
+            // With -o, the last chunk is the one to fix: its failure is fatal
+            if (outDir === undefined && i === chunks.length - 1) throw error;
+            recovered.push(null);
+            console.warn(
+              `Skipping '${chunkPaths[i]}': ${error instanceof Error ? error.message : error}`,
+            );
+          }
         }
-      },
-    );
+
+        if (outDir === undefined) {
+          const result = recovered.at(-1) as { data: Uint8Array; report: RecoverCommandReport };
+          console.log(describeRecovery(chunkPaths.at(-1) as string, result.report));
+          for (const warning of result.report.warnings) console.warn(`Warning: ${warning}`);
+          await writeOutput(out as string, result.data, { debug, label: "recovered chunk" });
+          return;
+        }
+        if (recovered.every((result) => result === null)) {
+          throw new Error("No chunk could be recovered");
+        }
+        await mkdir(outDir, { recursive: true });
+        for (const [i, result] of recovered.entries()) {
+          if (result === null) continue;
+          console.log(describeRecovery(chunkPaths[i], result.report));
+          await writeOutput(outputs[i], result.data, { debug, label: "recovered chunk" });
+        }
+        for (const warning of warnings) console.warn(`Warning: ${warning}`);
+        return;
+      }
+
+      if (recoveryOptionsGiven) {
+        console.warn(
+          "Warning: the first chunk has a header: '--header', '--channels' and '--sample-rate' are ignored",
+        );
+      }
+
+      if (outDir === undefined) {
+        const output = config.fix(chunks[0], chunks[1], { debug });
+        await writeOutput(out as string, output, { debug, label: "fixed chunk" });
+        return;
+      }
+
+      const fixed = config.fixRecording
+        ? config.fixRecording(chunks, { debug })
+        : chainFix(chunks, config.fix, { debug });
+      await mkdir(outDir, { recursive: true });
+      for (const [i, data] of fixed.entries()) {
+        if (data === null || data.length === 0) {
+          console.warn(`Skipping '${chunkPaths[i]}': it does not give a playable file on its own`);
+          continue;
+        }
+        await writeOutput(outputs[i], data, { debug, label: "fixed chunk" });
+      }
+    });
+};
 
 /** Configuration of a `merge` command, see {@link addMergeCommand}. */
 export interface MergeCommandConfig {

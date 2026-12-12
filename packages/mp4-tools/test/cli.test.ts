@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 import {
   createFixer,
   fix,
+  recover,
   parse,
   parseFtypBox,
   parseMoofBox,
@@ -75,9 +76,76 @@ describe("CLI", () => {
     assert.match(missing.stderr, /^Error: .*missing\.mp4/m);
     assert.doesNotMatch(missing.stderr, /at .*\.js:\d+/);
 
-    const noHeader = run("fix", write(chunks[1]), write(chunks[2]), "-o", join(dir, "x.mp4"));
-    assert.equal(noHeader.status, 1);
-    assert.match(noHeader.stderr, /^Error: Missing required boxes$/m);
+    const garbage = run("fix", write(Buffer.from("not an mp4 file")), "-o", join(dir, "x.mp4"));
+    assert.equal(garbage.status, 1);
+    assert.match(garbage.stderr, /^Error: /m);
+    assert.doesNotMatch(garbage.stderr, /at .*\.js:\d+/);
+  });
+
+  describe("fix without the first chunk", () => {
+    // WebKit records AAC at 44.1 kHz, which can not be read from the frames
+    const hints = { sampleRate: 44100 };
+    const donorPath = join(import.meta.dirname, "fixtures/webkit-donor.mp4");
+    const donor = readFileSync(donorPath);
+    const lostFirst = chunks.slice(2).map((chunk, i) => {
+      const path = join(dir, `lost-first-${i + 2}.mp4`);
+      writeFileSync(path, chunk);
+      return path;
+    });
+
+    it("recovers a chunk alone", () => {
+      const out = join(dir, "recovered.mp4");
+      const result = run("fix", lostFirst[1], "-o", out, "--sample-rate", "44100");
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(readFileSync(out).equals(recover(chunks[3], { hints }).data));
+      assert.match(
+        result.stdout,
+        /^Recovered '.*lost-first-3\.mp4' \([\d.]+ s, \d+ frames.*\): header synthesized from the data, confidence: \w+\n$/,
+      );
+    });
+
+    it("warns when the sample rate is guessed", () => {
+      const out = join(dir, "recovered-48k.mp4");
+      const result = run("fix", lostFirst[1], "-o", out);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stderr, /^Warning: .*48000/m);
+      assert.ok(readFileSync(out).equals(recover(chunks[3]).data));
+    });
+
+    it("uses the --header donor", () => {
+      const out = join(dir, "recovered-donor.mp4");
+      const result = run("fix", lostFirst[1], "-o", out, "--header", donorPath);
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(readFileSync(out).equals(recover(chunks[3], { header: donor }).data));
+      assert.match(result.stdout, /header copied from the donor/);
+    });
+
+    it("uses the recovered previous chunk as header donor with -o", () => {
+      const out = join(dir, "recovered-prev.mp4");
+      const result = run("fix", lostFirst[0], lostFirst[1], "-o", out, "--sample-rate", "44100");
+      assert.equal(result.status, 0, result.stderr);
+      const header = recover(chunks[2], { hints }).data;
+      assert.ok(readFileSync(out).equals(recover(chunks[3], { header, hints }).data));
+    });
+
+    it("recovers all the chunks with --out-dir", () => {
+      const outDir = join(dir, "lost-first-fixed");
+      const result = run("fix", ...lostFirst, "-d", outDir, "--sample-rate", "44100");
+      assert.equal(result.status, 0, result.stderr);
+      const header = recover(chunks[2], { hints }).data;
+      lostFirst.forEach((path, i) => {
+        const expected = i === 0 ? header : recover(chunks[i + 2], { header, hints }).data;
+        const name = path.split("/").pop() as string;
+        assert.ok(readFileSync(join(outDir, name)).equals(expected), `output ${name}`);
+      });
+      assert.equal(result.stdout.match(/^Recovered /gm)?.length, lostFirst.length);
+    });
+
+    it("rejects invalid hints", () => {
+      const result = run("fix", lostFirst[0], "-o", join(dir, "x.mp4"), "--sample-rate", "fast");
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /'--sample-rate <hz>' argument 'fast' is invalid/);
+    });
   });
 
   it("merge concatenates consecutive raw chunks", () => {
@@ -177,7 +245,7 @@ describe("CLI: general", () => {
     assert.equal(result.status, 0);
     assert.match(result.stdout, /^Usage: mp4-tools \[options\] \[command\]/);
     assert.match(result.stdout, /-V, --version/);
-    assert.match(result.stdout, /fix \[options\] <previous chunk> <broken chunk>/);
+    assert.match(result.stdout, /fix \[options\] <chunks\.\.\.>/);
     assert.match(
       result.stdout,
       /merge \[options\] <first chunk> <second chunk> \[other chunks\.\.\.\]/,

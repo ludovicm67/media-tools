@@ -31,14 +31,14 @@ Usage: mp4-tools [options] [command]
 A set of tools for working with MP4 files
 
 Options:
-  -V, --version                                                    output the version number
-  -h, --help                                                       display help for command
+  -V, --version                                                   output the version number
+  -h, --help                                                      display help for command
 
 Commands:
-  fix [options] <previous chunk> <broken chunk> [other chunks...]  Fix an MP4 chunk using the previous one (-o), or all the chunks of a recording (--out-dir)
-  merge [options] <first chunk> <second chunk> [other chunks...]   Merge MP4 chunks of a single recording together (raw chunks and/or fixed chunks, in order). The first chunk should be a sane chunk.
-  display [options] <file name>                                    Display the boxes of a MP4 file
-  help [command]                                                   display help for command
+  fix [options] <chunks...>                                       Fix MP4 chunks: a chunk alone (recovered without the first chunk of the recording), a chunk using the previous one, or all the chunks of a recording (--out-dir)
+  merge [options] <first chunk> <second chunk> [other chunks...]  Merge MP4 chunks of a single recording together (raw chunks and/or fixed chunks, in order). The first chunk should be a sane chunk.
+  display [options] <file name>                                   Display the boxes of a MP4 file
+  help [command]                                                  display help for command
 ```
 
 Replace `mp4-tools` with `node dist/cli/index.js` in the `Usage` section to know how to run the commands.
@@ -51,24 +51,31 @@ Use `-V` (or `--version`) to show the version of the CLI.
 ## Fixing the chunks
 
 ```
-Usage: mp4-tools fix [options] <previous chunk> <broken chunk> [other chunks...]
+Usage: mp4-tools fix [options] <chunks...>
 
-Fix an MP4 chunk using the previous one (-o), or all the chunks of a recording
+Fix MP4 chunks: a chunk alone (recovered without the first chunk of the
+recording), a chunk using the previous one, or all the chunks of a recording
 (--out-dir)
 
 Arguments:
-  previous chunk             path to the previous chunk (first chunk of the
-                             recording, or previous output of fix)
-  broken chunk               path to the MP4 chunk to fix (next raw chunk of the
-                             recording)
-  other chunks               next raw chunks of the recording, in order (with
-                             --out-dir: all the chunks are fixed)
+  chunks                     paths to the MP4 chunks, in order: a chunk alone,
+                             the previous chunk (first chunk of the recording,
+                             or previous output of fix) and the next raw chunk,
+                             or all the chunks of the recording (with --out-dir)
 
 Options:
   -o, --out <output path>    path to export the fixed MP4 chunk to
   -d, --out-dir <directory>  fix all the chunks of the recording, and write one
                              playable file per chunk in this directory (with the
                              name of the chunk)
+  --header <file>            header donor, to recover chunks without the first
+                             chunk of the recording: the first chunk of another
+                             recording made with the same browser and settings
+                             (default: a header is synthesized from the data)
+  --channels <count>         number of audio channels of a synthesized header
+                             (default: read from the data)
+  --sample-rate <hz>         audio sample rate of a synthesized header (default:
+                             48000)
   --debug                    show debug information
   -h, --help                 display help for command
 ```
@@ -93,6 +100,34 @@ mp4-tools fix chunk-0.mp4 chunk-1.mp4 chunk-2.mp4 -d fixed/
 
 With a glob like `chunk-*.mp4`, the shell sorts the names alphabetically: pad the numbers (`chunk-01`, `chunk-02`…) so that
 `chunk-10` does not come before `chunk-2`.
+
+### Without the first chunk
+
+The first chunk of a recording contains the header that players need. If it is lost, a chunk alone can still be
+turned into a playable file: give only this chunk to `fix`, and the header is rebuilt from what the chunk contains.
+What could be read and what had to be guessed is printed, with warnings if something may go wrong:
+
+```sh
+mp4-tools fix chunk-5.mp4 -o chunk-5-recovered.mp4
+```
+
+If you have a recording made with the same browser and settings, its first chunk can be used as a header donor with
+`--header`, instead of a rebuilt header. Without donor, `--channels` and `--sample-rate` set what can not be read from the
+data. Opus and AAC audio can be recovered without donor; video needs a donor. The sample rate of AAC can not be read from the data: give `--sample-rate` (WebKit records at 44100 Hz) or a donor, else 48000 is assumed (with a warning).
+
+```sh
+mp4-tools fix chunk-5.mp4 -o chunk-5-recovered.mp4 --header other-recording-chunk-0.mp4
+```
+
+The other ways to call `fix` also work when the first chunk is lost, as soon as the first chunk given has no header:
+each chunk is recovered on its own, and the header of the first one is used for the next ones (or the `--header` donor):
+
+```sh
+mp4-tools fix chunk-4.mp4 chunk-5.mp4 -o chunk-5-recovered.mp4
+mp4-tools fix chunk-03.mp4 chunk-04.mp4 chunk-05.mp4 -d recovered/
+```
+
+See the [README of the package](../README.md) for the details (`recover()`).
 
 The output can be used as the previous chunk to fix the next chunk.
 See the [README of the package](../README.md#fixing-chunks) for the details.

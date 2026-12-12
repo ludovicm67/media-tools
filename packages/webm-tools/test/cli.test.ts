@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { decode, type EBMLEvent } from "../dist/index.js";
+import { decode, recover, type EBMLEvent } from "../dist/index.js";
 import { chainFix, loadFixture, loadRecording } from "./helpers/webm.ts";
 
 const cli = fileURLToPath(new URL("../dist/cli/index.js", import.meta.url));
@@ -51,12 +51,70 @@ describe("CLI", () => {
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /^Error: ENOENT/);
 
-    const noHeader = run("fix", paths[1], paths[2], "-o", join(dir, "out.webm"));
-    assert.equal(noHeader.status, 1);
-    assert.match(
-      noHeader.stderr,
-      /^Error: The previous chunk doesn't contain a complete WebM header/,
-    );
+    const garbagePath = join(dir, "garbage.webm");
+    writeFileSync(garbagePath, "not a webm file");
+    const garbage = run("fix", garbagePath, "-o", join(dir, "out.webm"));
+    assert.equal(garbage.status, 1);
+    assert.match(garbage.stderr, /^Error: Nothing to recover/);
+  });
+
+  describe("fix without the first chunk", () => {
+    const recording = loadRecording("chromium-audio").chunks;
+    const lostFirst = recording.slice(3, 8).map((chunk, i) => {
+      const path = join(dir, `lost-first-${i + 3}.webm`);
+      writeFileSync(path, chunk);
+      return path;
+    });
+
+    test("recovers a chunk alone", () => {
+      const out = join(dir, "recovered.webm");
+      const result = run("fix", lostFirst[2], "-o", out);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(readFileSync(out), recover(recording[5]).data);
+      assert.match(
+        result.stdout,
+        /^Recovered '.*lost-first-5\.webm' \([\d.]+ s, \d+ frames.*\): header synthesized from the data, confidence: high\n$/,
+      );
+    });
+
+    test("uses the --header donor", () => {
+      const donorPath = fileURLToPath(
+        new URL("fixtures/chromium-audio-donor.webm", import.meta.url),
+      );
+      const out = join(dir, "recovered-donor.webm");
+      const result = run("fix", lostFirst[2], "-o", out, "--header", donorPath);
+      assert.equal(result.status, 0, result.stderr);
+      const header = readFileSync(donorPath);
+      assert.deepEqual(readFileSync(out), recover(recording[5], { header }).data);
+      assert.match(result.stdout, /header copied from the donor/);
+    });
+
+    test("uses the recovered previous chunk as header donor with -o", () => {
+      const out = join(dir, "recovered-prev.webm");
+      const result = run("fix", lostFirst[1], lostFirst[2], "-o", out);
+      assert.equal(result.status, 0, result.stderr);
+      const header = recover(recording[4]).data;
+      assert.deepEqual(readFileSync(out), recover(recording[5], { header }).data);
+    });
+
+    test("recovers all the chunks with --out-dir", () => {
+      const outDir = join(dir, "lost-first-fixed");
+      const result = run("fix", ...lostFirst, "-d", outDir);
+      assert.equal(result.status, 0, result.stderr);
+      const header = recover(recording[3]).data;
+      lostFirst.forEach((path, i) => {
+        const expected = i === 0 ? header : recover(recording[i + 3], { header }).data;
+        const name = path.split("/").pop() as string;
+        assert.deepEqual(readFileSync(join(outDir, name)), expected, `output ${name}`);
+      });
+      assert.equal(result.stdout.match(/^Recovered /gm)?.length, lostFirst.length);
+    });
+
+    test("rejects invalid hints", () => {
+      const result = run("fix", lostFirst[0], "-o", join(dir, "x.webm"), "--channels", "two");
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /'--channels <count>' argument 'two' is invalid/);
+    });
   });
 });
 
@@ -120,7 +178,7 @@ describe("CLI: general", () => {
     assert.equal(result.status, 0);
     assert.match(result.stdout, /^Usage: webm-tools \[options\] \[command\]/);
     assert.match(result.stdout, /-V, --version/);
-    assert.match(result.stdout, /fix \[options\] <previous chunk> <broken chunk>/);
+    assert.match(result.stdout, /fix \[options\] <chunks\.\.\.>/);
     assert.match(
       result.stdout,
       /merge \[options\] <first chunk> <second chunk> \[other chunks\.\.\.\]/,
