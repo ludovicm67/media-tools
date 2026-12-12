@@ -1,9 +1,10 @@
-import { writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { Buffer, merge as mergeOggChunks } from "../index.js";
 
 /**
- * Merge OGG chunks together.
- * The first chunk should be a sane chunk.
+ * Merge consecutive OGG chunks of a single recording together.
+ * The first chunk should be the first chunk of the recording (with the header pages).
+ * The chunks are validated: merging separate recordings is rejected.
  *
  * @param firstChunkPath Path to the first chunk of the file.
  * @param secondChunkPath Path to the second chunk of the file.
@@ -28,19 +29,10 @@ const merge = async (
     console.log("");
   }
 
-  const firstChunk = await readFile(firstChunkPath);
+  const paths = [firstChunkPath, secondChunkPath, ...otherChunksPaths];
+  const chunks = await Promise.all(paths.map(async (path) => Buffer.from(await readFile(path))));
 
-  const otherChunks: Buffer[] = [];
-  const secondChunk = await readFile(secondChunkPath);
-  otherChunks.push(secondChunk as unknown as Buffer);
-  for (const otherChunkPath of otherChunksPaths) {
-    const otherChunk = await readFile(otherChunkPath);
-    otherChunks.push(otherChunk as unknown as Buffer);
-  }
-
-  const newFile = Buffer.concat([firstChunk as unknown as Buffer, ...otherChunks]);
-
-  writeFileSync(outputPath, newFile);
+  await writeFile(outputPath, mergeOggChunks(chunks));
 };
 
 export default merge;
