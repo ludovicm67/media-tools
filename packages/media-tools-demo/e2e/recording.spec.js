@@ -34,10 +34,10 @@ const test = base.extend(
  * Soft assertions report all the problems while still checking whether the
  * chunk is playable.
  *
- * @type {Record<Format, (content: Buffer) => void>}
+ * @type {Record<Format, (content: Buffer, index: number) => void>}
  */
 const structureChecks = {
-  webm: (content) => {
+  webm: (content, index) => {
     const { decoded } = webm.decode(content);
     const startedElements = decoded
       .filter(([type]) => type === "start")
@@ -45,6 +45,13 @@ const structureChecks = {
     expect.soft(startedElements[0], "starts with an EBML header").toBe("EBML");
     expect.soft(startedElements, "has a Tracks element").toContain("Tracks");
     expect.soft(startedElements, "has a Cluster").toContain("Cluster");
+    // The outputs of fix() (all the chunks but the first one, which is uploaded as is) have a
+    // Duration (MediaRecorder doesn't write it) and Cues, which players need to seek
+    if (index > 0) {
+      const duration = decoded.find(([, element]) => element.name === "Duration")?.[1].value;
+      expect.soft(Number(duration), "has a Duration").toBeGreaterThan(0);
+      expect.soft(startedElements, "has Cues").toContain("Cues");
+    }
 
     // Absolute block times (Cluster Timecode + block timestamp, which is
     // relative to its Cluster) must start near 0 and increase without big
@@ -265,7 +272,7 @@ test("records chunks that are fixed, stored and playable on their own", async ({
     let fixedDuration = 0;
     for (const [index, file] of fixedFiles.entries()) {
       await test.step(`chunk ${index}: ${file.name}`, async () => {
-        structureChecks[format](file.content);
+        structureChecks[format](file.content, index);
         const decoded = await decodeInBrowser(page, file.content);
         expect.soft(decoded.error, `decoding ${file.name}`).toBeUndefined();
         expect.soft(decoded.duration ?? 0, `duration of ${file.name}`).toBeGreaterThan(0);
