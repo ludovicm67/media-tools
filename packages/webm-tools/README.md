@@ -297,7 +297,7 @@ npx @ludovicm67/webm-tools --help
 npx @ludovicm67/webm-tools fix first-chunk.webm second-chunk.webm -o second-chunk-fixed.webm
 npx @ludovicm67/webm-tools fix chunk-*.webm --out-dir fixed/ # all the chunks, in order: one playable file each
 npx @ludovicm67/webm-tools fix chunk-5.webm -o chunk-5-recovered.webm # without the first chunk (see recover)
-npx @ludovicm67/webm-tools merge chunk-1.webm chunk-2.webm chunk-3.webm -o recording.webm
+npx @ludovicm67/webm-tools merge chunk-1.webm chunk-2.webm chunk-3.webm -o recording.webm # raw chunks or outputs of fix, with duration and Cues
 npx @ludovicm67/webm-tools display recording.webm
 ```
 

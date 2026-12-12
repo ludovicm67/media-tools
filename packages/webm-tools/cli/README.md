@@ -36,7 +36,7 @@ Options:
 
 Commands:
   fix [options] <chunks...>                                       Fix WebM chunks: a chunk alone (recovered without the first chunk of the recording), a chunk using the previous one, or all the chunks of a recording (--out-dir)
-  merge [options] <first chunk> <second chunk> [other chunks...]  Merge WebM chunks together. The first chunk should be a sane chunk.
+  merge [options] <first chunk> <second chunk> [other chunks...]  Merge the chunks of a WebM recording (raw chunks or outputs of fix, in order) into one file, with its duration and Cues. The first chunk should be the first chunk of the recording.
   display [options] <file name>                                   Display information about a WebM file
   help [command]                                                  display help for command
 ```
@@ -132,7 +132,9 @@ See the [README of the package](../README.md) for the details (`recover()`).
 ```
 Usage: webm-tools merge [options] <first chunk> <second chunk> [other chunks...]
 
-Merge WebM chunks together. The first chunk should be a sane chunk.
+Merge the chunks of a WebM recording (raw chunks or outputs of fix, in order)
+into one file, with its duration and Cues. The first chunk should be the first
+chunk of the recording.
 
 Arguments:
   first chunk              path to the first chunk of the file
@@ -140,9 +142,20 @@ Arguments:
   other chunks             other chunks to merge together
 
 Options:
-  -o, --out <output path>  path to export the fixed WebM chunk to
+  -o, --out <output path>  path to export the merged WebM file to
   --debug                  show debug information
   -h, --help               display help for command
+```
+
+The chunks are either the raw chunks of the recording, or the outputs of `fix` (starting with the first raw chunk), in
+order; mixing both is refused. The merged file contains every frame of the recording exactly once (see `merge()` in the
+[README of the package](../README.md)), and goes through `fixDuration()`: it has its duration and Cues, so that players
+show its length and can seek in it.
+
+```sh
+webm-tools merge chunk-0.webm chunk-1.webm chunk-2.webm -o recording.webm
+webm-tools fix chunk-0.webm chunk-1.webm chunk-2.webm -d fixed/
+webm-tools merge fixed/chunk-0.webm fixed/chunk-1.webm fixed/chunk-2.webm -o recording.webm # the same recording
 ```
 
 ## Display information about a WebM file

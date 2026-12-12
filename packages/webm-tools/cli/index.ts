@@ -34,8 +34,9 @@ addFixCommand(program, {
 });
 
 addMergeCommand(program, {
-  description: "Merge WebM chunks together. The first chunk should be a sane chunk.",
-  out: "path to export the fixed WebM chunk to",
+  description:
+    "Merge the chunks of a WebM recording (raw chunks or outputs of fix, in order) into one file, with its duration and Cues. The first chunk should be the first chunk of the recording.",
+  out: "path to export the merged WebM file to",
   merge,
 });
 
