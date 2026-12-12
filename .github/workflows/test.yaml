@@ -101,6 +101,8 @@ jobs:
         run: pnpm run build
 
       - name: Run library tests with coverage
+        # `shell: bash` enables pipefail: fail the step if the tests fail
+        shell: bash
         run: pnpm -r --filter '!@ludovicm67/media-tools-demo' run test:coverage | tee coverage.log
 
       - name: Coverage summary
@@ -169,7 +171,11 @@ jobs:
       - name: Get Playwright version
         if: matrix.browser
         id: playwright
-        run: echo "version=$(pnpm --filter @ludovicm67/media-tools-demo exec playwright --version | awk '{ print $2 }')" >> "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          version=$(pnpm --filter @ludovicm67/media-tools-demo exec playwright --version | awk '{ print $2 }')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Cache Playwright browser
         if: matrix.browser
