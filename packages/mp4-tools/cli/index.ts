@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import {
+  addDisplayCommand,
   addFixCommand,
   addMergeCommand,
   createProgram,
@@ -7,6 +8,7 @@ import {
   runProgram,
 } from "@ludovicm67/media-tools-utils/dist/cli.js";
 import { fix } from "../index.js";
+import { print, toJSON } from "./display.js";
 import merge from "./merge.js";
 
 const program = createProgram({
@@ -28,6 +30,13 @@ addMergeCommand(program, {
     "Merge MP4 chunks of a single recording together (raw chunks and/or fixed chunks, in order). The first chunk should be a sane chunk.",
   out: "path to export the merged MP4 file to",
   merge,
+});
+
+addDisplayCommand(program, {
+  description: "Display the boxes of a MP4 file",
+  file: "path to the MP4 file",
+  print,
+  toJSON,
 });
 
 await runProgram(program);
