@@ -94,6 +94,25 @@ export interface OGGParsedFile {
   skipped: OGGSkippedRange[];
 }
 
+/**
+ * A page as accepted by `buildFile`: like `OGGPage`, but its content can be any `Uint8Array`.
+ */
+export interface OGGPageInput extends Omit<OGGPage, "content"> {
+  /** The content of the page (header + segment table + body). */
+  content: Uint8Array;
+}
+
+/**
+ * Parsed data as accepted by `buildFile`: like `OGGParsedFile` (the result of `parse`), but the
+ * page contents and `rest` can be any `Uint8Array`.
+ */
+export interface OGGParsedFileInput extends Omit<OGGParsedFile, "pages" | "rest"> {
+  /** The valid pages of the file, in order. */
+  pages: OGGPageInput[];
+  /** The bytes at the end of the buffer that may be the beginning of a page. */
+  rest: Uint8Array;
+}
+
 export interface BuildFileResult {
   filedata: Buffer;
   rest: Buffer;
@@ -155,6 +174,12 @@ const pageChecksum = (data: Uint8Array, start: number, end: number): number => {
 // ---------------------------------------------------------------------------
 // Low level helpers (no Node.js specific Buffer methods: also works with the browser polyfill)
 // ---------------------------------------------------------------------------
+
+/** Get a `Buffer` view of the given bytes, without copying them. */
+const toBuffer = (bytes: Uint8Array): Buffer =>
+  Buffer.isBuffer(bytes)
+    ? bytes
+    : Buffer.from(bytes.buffer as ArrayBuffer, bytes.byteOffset, bytes.byteLength);
 
 const readUInt32LE = (data: Uint8Array, offset: number): number =>
   (data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24)) >>>
@@ -327,10 +352,11 @@ const findCapturePattern = (data: Uint8Array, from: number): number => {
  * `rest` (and `isIncomplete` is set): it can be completed by prepending it to
  * the next chunk of data. This function never throws on malformed input.
  *
- * @param fileBuffer The file to parse as a Buffer.
+ * @param data The file to parse (a `Buffer` or any `Uint8Array`).
  * @returns The parsed file.
  */
-export const parse = (fileBuffer: Buffer): OGGParsedFile => {
+export const parse = (data: Uint8Array): OGGParsedFile => {
+  const fileBuffer = toBuffer(data);
   let position = 0;
   let isIncomplete = false;
   const oggPages: OGGPage[] = [];
@@ -452,7 +478,7 @@ interface EditablePage {
   body: Uint8Array;
 }
 
-const toEditable = (page: OGGPage): EditablePage => ({
+const toEditable = (page: OGGPageInput): EditablePage => ({
   headerType: page.headerType,
   granulePosition: page.granulePosition,
   serialNumber: page.serialNumber,
@@ -680,8 +706,8 @@ const createLogger =
  * @returns The built file and the rest of the data (incomplete trailing page).
  */
 export const buildFile = (
-  data: OGGParsedFile,
-  context?: OGGParsedFile,
+  data: OGGParsedFileInput,
+  context?: OGGParsedFileInput,
   options?: LibOptions,
 ): BuildFileResult => {
   const log = createLogger(options?.debug);
@@ -719,7 +745,7 @@ export const buildFile = (
       firstPage.content,
       OGG_FIXED_HEADER_SIZE + firstPage.segmentTable.length,
     );
-    const countPackets = (pages: OGGPage[]) =>
+    const countPackets = (pages: OGGPageInput[]) =>
       pages.reduce((count, page) => count + page.segmentTable.filter((l) => l < 255).length, 0);
     let completed = countPackets(headerPages);
     while (expected > 0 && completed < expected && candidatePages.length > 0) {
@@ -752,7 +778,7 @@ export const buildFile = (
     }
     return {
       filedata: Buffer.concat(newStreamPages.map((page) => page.content)),
-      rest: data.rest,
+      rest: toBuffer(data.rest),
     };
   }
 
@@ -785,7 +811,7 @@ export const buildFile = (
     ...newStreamPages.map((page) => page.content),
   ]);
 
-  return { filedata, rest: data.rest };
+  return { filedata, rest: toBuffer(data.rest) };
 };
 
 /**
@@ -806,7 +832,11 @@ export const buildFile = (
  * @param options Options.
  * @returns The fixed chunk.
  */
-export const fix = (prevChunk: Buffer, brokenChunk: Buffer, options?: LibOptions): Buffer => {
+export const fix = (
+  prevChunk: Uint8Array,
+  brokenChunk: Uint8Array,
+  options?: LibOptions,
+): Buffer => {
   const log = createLogger(options?.debug);
 
   const parsedPrevChunk = parse(prevChunk);
@@ -839,7 +869,7 @@ export const fix = (prevChunk: Buffer, brokenChunk: Buffer, options?: LibOptions
  * @param chunks The chunks, in order.
  * @returns The concatenation of the chunks.
  */
-export const merge = (chunks: Buffer[]): Buffer => {
+export const merge = (chunks: readonly Uint8Array[]): Buffer => {
   const data = Buffer.concat(chunks);
   const chunkOf = (offset: number): number => {
     let end = 0;
