@@ -13,11 +13,12 @@ The following is exposed:
 
 - `fix(prevChunk, brokenChunk, options?)`: fix a chunk by using the previous one (see below)
 - `createFixer(options?)`: a stateful alternative to `fix` (see below)
+- `merge(chunks, options?)`: merge the chunks of a recording (raw chunks and/or fixed outputs) into one file (see below)
 - `parse(buffer)` and `buildFile(parsed, context?)`: the parser used by `fix`
 - `readBoxHeader`, `readBoxSize`, `readBoxType`, `scanBoxes`, `InvalidBoxError`: low-level box helpers
 - `parseFtypBox`, `parseMoovBox`, `parseMoofBox`, `parseMdatBox`: parse a single box
 - `Buffer`: Buffer that works on both Node.js and browsers
-- `utils.blobToArrayBuffer`: a function to convert a Blob to a Buffer
+- `utils.blobToBuffer`: a function to convert a Blob to a Buffer (`utils.blobToArrayBuffer` is a deprecated alias)
 
 All functions accept any `Uint8Array` (a Node.js `Buffer`, the exposed `Buffer`, …) and return the exposed `Buffer`.
 They never read out of bounds and never loop forever on malformed data.
@@ -78,6 +79,28 @@ recorder.ondataavailable = async (event) => {
   fragments of the first chunk), or an empty buffer if no fragment was completed.
   Note that a file without any fragment is not playable (WebKit's `decodeAudioData` never settles on it).
 - `rest` is the incomplete trailing data waiting for the next chunk, `header` is the `ftyp` + `moov` in use.
+
+### `merge(chunks, options?)`
+
+Merge the chunks of a single recording into one complete file:
+
+```js
+import { merge } from "@ludovicm67/mp4-tools";
+
+const file = merge(outputs); // raw chunks, outputs of `fix` / `createFixer`, or a mix of both
+```
+
+- The chunks can be consecutive raw chunks (the first one containing the `ftyp` and `moov` boxes), outputs of `fix` or
+  `createFixer`, or a mix of both (the first raw chunk followed by `fix` outputs), in order.
+- The output contains the `ftyp` and `moov` boxes of the first file, followed by each fragment exactly once: the
+  repeated `ftyp`/`moov` boxes are dropped, and so are the `uuid` boxes written by `fix`. Merging raw chunks gives their
+  concatenation (without `mfra` boxes).
+- An incomplete trailing fragment that no later chunk completes is dropped, and reported with the `onWarning(message)`
+  option (nothing is reported by default).
+- It throws if no `ftyp` + `moov` boxes are found, or if a chunk belongs to another recording (different
+  `ftyp`/`moov` boxes).
+
+This is what the `merge` command of the command line tool does.
 
 ### Playback of fixed chunks
 

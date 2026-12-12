@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import type { CommandOptions } from "@ludovicm67/media-tools-utils/dist/cli.js";
-import { Buffer, createFixer } from "../index.js";
+import { Buffer, merge as mergeChunks } from "../index.js";
 
 /**
- * Merge MP4 chunks of a single recording together.
+ * Merge MP4 chunks of a single recording together (see `merge` in the library).
  *
  * The inputs can be consecutive raw chunks of a recording (the first one containing the `ftyp` and `moov`
  * boxes), outputs of `fix`, or a mix of both (the first raw chunk followed by `fix` outputs).
@@ -19,35 +19,11 @@ import { Buffer, createFixer } from "../index.js";
  */
 const merge = async (paths: string[], options: CommandOptions): Promise<Buffer> => {
   const { debug } = options;
-  const [firstChunkPath] = paths;
-
-  const fixer = createFixer({ debug });
-  let header: Buffer | null = null;
-  const parts: Uint8Array[] = [];
-
-  for (const path of paths) {
-    const output = fixer.push(await readFile(path));
-    const currentHeader = fixer.header;
-    if (header && currentHeader && !header.equals(currentHeader)) {
-      throw new Error(
-        `'${path}' does not belong to the same recording as '${firstChunkPath}' (different 'ftyp'/'moov' boxes)`,
-      );
-    }
-    header ??= currentHeader;
-    if (output.length > 0 && currentHeader) {
-      parts.push(output.subarray(currentHeader.length));
-    }
-  }
-
-  if (!header) {
-    throw new Error(`No 'ftyp'/'moov' boxes found in '${firstChunkPath}'`);
-  }
-
-  if (fixer.rest.length > 0) {
-    console.warn(`Warning: dropping ${fixer.rest.length} bytes of an incomplete trailing fragment`);
-  }
-
-  return Buffer.concat([header, ...parts]);
+  const chunks = await Promise.all(paths.map((path) => readFile(path)));
+  return mergeChunks(chunks, {
+    debug,
+    onWarning: (message) => console.warn(`Warning: ${message}`),
+  });
 };
 
 export default merge;
