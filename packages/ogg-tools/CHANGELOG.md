@@ -1,5 +1,13 @@
 # @ludovicm67/ogg-tools
 
+## 1.0.2
+
+### Patch Changes
+
+- 059bddf: Leaner published packages: stop shipping the TypeScript build cache (`tsconfig.tsbuildinfo`) and declaration maps that pointed to unpublished sources, mark packages as side-effect free for bundlers, and declare the supported Node.js versions (`>=22.12.0`, required by `commander`). `@ludovicm67/media-tools` no longer depends on the unused `buffer` package directly.
+- Updated dependencies [059bddf]
+  - @ludovicm67/media-tools-utils@1.0.1
+
 ## 1.0.1
 
 ### Patch Changes
