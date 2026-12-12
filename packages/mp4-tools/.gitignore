@@ -2,3 +2,4 @@
 *.d.ts.map
 *.mp4
 dist/
+!test/fixtures/**/*.mp4

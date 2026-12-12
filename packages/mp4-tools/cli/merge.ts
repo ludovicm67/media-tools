@@ -1,9 +1,16 @@
-import { writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { Buffer, createFixer } from "../index.js";
 
 /**
- * Merge MP4 chunks together.
- * The first chunk should be a sane chunk.
+ * Merge MP4 chunks of a single recording together.
+ *
+ * The inputs can be consecutive raw chunks of a recording (the first one containing the `ftyp` and `moov`
+ * boxes), outputs of `fix`, or a mix of both (the first raw chunk followed by `fix` outputs).
+ * The output contains the `ftyp` and `moov` boxes of the first file, followed by each fragment exactly once:
+ * repeated `ftyp`/`moov` boxes of later files are dropped, and so are the incomplete fragments
+ * that are completed by a later `fix` output or that are never completed.
+ *
+ * Merging files from different recordings (with a different `moov` box) is rejected.
  *
  * @param firstChunkPath Path to the first chunk of the file.
  * @param secondChunkPath Path to the second chunk of the file.
@@ -18,6 +25,7 @@ const merge = async (
 ): Promise<void> => {
   const debug = options.debug as boolean | undefined;
   const outputPath = options.out as string;
+  const paths = [firstChunkPath, secondChunkPath, ...otherChunksPaths];
 
   if (debug) {
     console.info("Debug mode enabled");
@@ -28,19 +36,33 @@ const merge = async (
     console.log("");
   }
 
-  const firstChunk = await readFile(firstChunkPath);
+  const fixer = createFixer({ debug });
+  let header: Buffer | null = null;
+  const parts: Uint8Array[] = [];
 
-  const otherChunks: Buffer[] = [];
-  const secondChunk = await readFile(secondChunkPath);
-  otherChunks.push(secondChunk as unknown as Buffer);
-  for (const otherChunkPath of otherChunksPaths) {
-    const otherChunk = await readFile(otherChunkPath);
-    otherChunks.push(otherChunk as unknown as Buffer);
+  for (const path of paths) {
+    const output = fixer.push(await readFile(path));
+    const currentHeader = fixer.header;
+    if (header && currentHeader && !header.equals(currentHeader)) {
+      throw new Error(
+        `'${path}' does not belong to the same recording as '${firstChunkPath}' (different 'ftyp'/'moov' boxes)`,
+      );
+    }
+    header ??= currentHeader;
+    if (output.length > 0 && currentHeader) {
+      parts.push(output.subarray(currentHeader.length));
+    }
   }
 
-  const newFile = Buffer.concat([firstChunk as unknown as Buffer, ...otherChunks]);
+  if (!header) {
+    throw new Error(`No 'ftyp'/'moov' boxes found in '${firstChunkPath}'`);
+  }
 
-  writeFileSync(outputPath, newFile);
+  if (fixer.rest.length > 0) {
+    console.warn(`Warning: dropping ${fixer.rest.length} bytes of an incomplete trailing fragment`);
+  }
+
+  await writeFile(outputPath, Buffer.concat([header, ...parts]));
 };
 
 export default merge;

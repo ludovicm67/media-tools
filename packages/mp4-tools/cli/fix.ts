@@ -1,13 +1,12 @@
-import { writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { fix as fixMP4Chunk } from "../index.js";
 
 /**
  * Fix a MP4 file using the previous chunk.
- * The previous chunk should be a sane chunk.
+ * The previous chunk is either the first chunk of the recording or a previous output of `fix`.
  * It should be the one that is right before the broken chunk.
  *
- * @param prevChunkPath The path to the previous (sane) chunk.
+ * @param prevChunkPath The path to the previous chunk.
  * @param brokenChunkPath The path to the broken chunk.
  * @param options Options from the CLI.
  */
@@ -27,8 +26,10 @@ const fix = async (
     console.log("");
   }
 
-  const prevChunk = (await readFile(prevChunkPath)) as unknown as Buffer;
-  const brokenChunk = (await readFile(brokenChunkPath)) as unknown as Buffer;
+  const [prevChunk, brokenChunk] = await Promise.all([
+    readFile(prevChunkPath),
+    readFile(brokenChunkPath),
+  ]);
 
   const filedata = fixMP4Chunk(prevChunk, brokenChunk, { debug });
 
@@ -36,7 +37,7 @@ const fix = async (
     console.info(`\nWriting fixed chunk to file: '${outputPath}'`);
   }
 
-  writeFileSync(outputPath, filedata);
+  await writeFile(outputPath, filedata);
 };
 
 export default fix;
