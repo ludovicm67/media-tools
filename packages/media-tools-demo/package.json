@@ -33,7 +33,7 @@
     "@fastify/cors": "^11.4.3",
     "@fastify/multipart": "^10.1.9",
     "@ludovicm67/media-tools": "workspace:^",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "ulid": "^3.0.2"
   },
   "devDependencies": {
