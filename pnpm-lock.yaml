@@ -232,8 +232,8 @@ importers:
         specifier: ^11.4.3
         version: 11.4.3
       '@fastify/multipart':
-        specifier: ^10.1.9
-        version: 10.1.9
+        specifier: ^10.1.10
+        version: 10.1.10
       '@ludovicm67/media-tools':
         specifier: workspace:^
         version: link:../media-tools
@@ -425,8 +425,8 @@ packages:
   '@fastify/merge-json-schemas@0.2.1':
     resolution: {integrity: sha512-OA3KGBCy6KtIvLf8DINC5880o5iBlDX4SxzLQS8HorJAbqluzLRn80UXU0bxZn7UOFhFgpRJDasfwn9nG4FG4A==}
 
-  '@fastify/multipart@10.1.9':
-    resolution: {integrity: sha512-zAQfAo9m9e6uENaPsYuNgcNptxn9DgQnASZXgNK9gQwJVP6IdV2rBGPLc6Y8SSAYWoWoCFhya5OajO8QD5fKOQ==}
+  '@fastify/multipart@10.1.10':
+    resolution: {integrity: sha512-/36Q/ZaSXAqbYDwHyR7FlylT3Bx/ScOV5aqVSoHfkKRqdstw5N4zAIoIv6LOuQddmm50jPcvDFuSimZGqVZb4A==}
 
   '@fastify/proxy-addr@5.1.0':
     resolution: {integrity: sha512-INS+6gh91cLUjB+PVHfu1UqcB76Sqtpyp7bnL+FYojhjygvOPA9ctiD/JDKsyD9Xgu4hUhCSJBPig/w7duNajw==}
@@ -1628,7 +1628,7 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  '@fastify/multipart@10.1.9':
+  '@fastify/multipart@10.1.10':
     dependencies:
       '@fastify/busboy': 3.2.2
       '@fastify/deepmerge': 3.2.1
