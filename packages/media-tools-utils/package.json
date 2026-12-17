@@ -46,8 +46,8 @@
     "commander": "^15.1.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "rimraf": "^6.1.4",
+    "@types/node": "^26.6.12",
+    "rimraf": "^6.1.5",
     "typescript": "^7.0.2"
   }
 }
