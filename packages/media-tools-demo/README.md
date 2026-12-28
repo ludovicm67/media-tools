@@ -95,7 +95,8 @@ There is one Playwright project per browser and format:
 | `chromium-mp4`              | Chromium | MP4    | Covers MP4 on Linux                                                                          |
 | `firefox-ogg`               | Firefox  | Ogg    |                                                                                              |
 | `firefox-webm`              | Firefox  | WebM   |                                                                                              |
-| `webkit-mp4`                | WebKit   | MP4    | Only on macOS: Playwright's WebKit has no `MediaRecorder` on Linux (`E2E_WEBKIT=1` to force) |
+| `webkit-mp4`                | WebKit   | MP4    | Replays a real WebKit recording, see below                                                   |
+| `webkit-mp4-recording`      | WebKit   | MP4    | Only on macOS: Playwright's WebKit has no `MediaRecorder` on Linux (`E2E_WEBKIT=1` to force) |
 | `backend`                   | none     |        | Backend API tests                                                                            |
 
 ```sh
@@ -109,6 +110,14 @@ pnpm test --project firefox-ogg
 # Keep the recorded files (in `.e2e-records/`) for inspection
 E2E_KEEP_RECORDS=1 pnpm test --project chromium-mp4
 ```
+
+Playwright's WebKit can only record on macOS, and macOS CI runners are often unavailable. So `webkit-mp4` runs
+everywhere by replacing `MediaRecorder` in the page with a stand-in ([`e2e/replay-recorder.js`](./e2e/replay-recorder.js))
+that replays the chunks of a real WebKit recording: the
+[`mp4-tools` fixtures](../mp4-tools/test/fixtures/generate.mjs), recorded with `start(500)`. Everything else is real:
+the mock microphone, the demo, the fix, the uploads, the backend, the decoding by WebKit and `recover`. In CI, it runs
+on Linux with the other projects, and `webkit-mp4-recording` (the same test, recording with WebKit) runs on macOS every
+week and on demand, in the [WebKit recording](../../.github/workflows/webkit-recording.yaml) workflow.
 
 ## How the chunks are fixed
 

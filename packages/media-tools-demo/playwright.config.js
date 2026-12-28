@@ -50,14 +50,25 @@ const firefoxFakeMedia = {
   },
 };
 
+const webkitMicrophone = {
+  ...devices["Desktop Safari"],
+  permissions: ["microphone"],
+};
+
 // Playwright's WebKit exposes mock capture devices, but its Linux builds do
-// not support MediaRecorder: only run it where it works (macOS), unless
-// explicitly requested with E2E_WEBKIT=1.
-const enableWebkit = process.env.E2E_WEBKIT
+// not support MediaRecorder: recording with WebKit only works on macOS
+// (`webkit-mp4-recording`, unless explicitly requested with E2E_WEBKIT=1).
+const enableWebkitRecording = process.env.E2E_WEBKIT
   ? process.env.E2E_WEBKIT === "1"
   : process.platform === "darwin";
 
-/** @typedef {{ format: "webm" | "ogg" | "mp4", chunking?: "timeslice" | "requestData" }} TestOptions */
+/**
+ * @typedef {{
+ *   format: "webm" | "ogg" | "mp4",
+ *   chunking?: "timeslice" | "requestData",
+ *   replay?: { mimeType: string, chunksDir: string, interval: number },
+ * }} TestOptions
+ */
 
 export default defineConfig({
   testDir: "./e2e",
@@ -103,12 +114,30 @@ export default defineConfig({
       testMatch: "recording.spec.js",
       use: { ...firefoxFakeMedia, format: "webm" },
     },
-    ...(enableWebkit
+    {
+      // Runs everywhere (Linux included): a stand-in MediaRecorder replays the
+      // chunks of a real WebKit recording (the mp4-tools fixtures); the rest
+      // (demo, fix, uploads, backend, decoding by WebKit, recover) is real.
+      name: "webkit-mp4",
+      testMatch: "recording.spec.js",
+      use: {
+        ...webkitMicrophone,
+        format: "mp4",
+        replay: {
+          mimeType: "audio/mp4",
+          chunksDir: join(import.meta.dirname, "../mp4-tools/test/fixtures/webkit"),
+          // Recorded with `start(500)` (see mp4-tools/test/fixtures/generate.mjs)
+          interval: 500,
+        },
+      },
+    },
+    ...(enableWebkitRecording
       ? [
           {
-            name: "webkit-mp4",
+            // Records with WebKit's MediaRecorder (macOS only)
+            name: "webkit-mp4-recording",
             testMatch: "recording.spec.js",
-            use: { ...devices["Desktop Safari"], permissions: ["microphone"], format: "mp4" },
+            use: { ...webkitMicrophone, format: "mp4" },
           },
         ]
       : []),

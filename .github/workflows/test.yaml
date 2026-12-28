@@ -142,10 +142,12 @@ jobs:
           - project: firefox-webm
             browser: firefox
             os: ubuntu-latest
-          # Playwright's WebKit has no MediaRecorder on Linux
+          # Playwright's WebKit has no MediaRecorder on Linux: this project replays
+          # a real WebKit recording (the recording itself is tested on macOS by
+          # the "WebKit recording" workflow)
           - project: webkit-mp4
             browser: webkit
-            os: macos-latest
+            os: ubuntu-latest
 
     steps:
       - name: Checkout

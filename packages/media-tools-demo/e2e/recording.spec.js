@@ -3,12 +3,14 @@ import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
 import { mp4, ogg, recover, webm } from "@ludovicm67/media-tools";
+import { installReplayRecorder } from "./replay-recorder.js";
 
 /**
  * @typedef {"webm" | "ogg" | "mp4"} Format
  * @typedef {"timeslice" | "requestData"} Chunking
  * @typedef {{ name: string, content: Buffer }} RecordedFile
  * @typedef {{ duration?: number, error?: string }} DecodeResult
+ * @typedef {import("./replay-recorder.js").ReplayOptions} ReplayOptions
  */
 
 const recordsDir = /** @type {string} */ (process.env.E2E_RECORDS_DIR);
@@ -23,9 +25,11 @@ const minChunks = 3;
 const durationTolerancePerChunk = 0.1;
 
 const test = base.extend(
-  /** @type {import("@playwright/test").Fixtures<{ format: Format, chunking: Chunking }>} */ ({
+  /** @type {import("@playwright/test").Fixtures<{ format: Format, chunking: Chunking, replay: ReplayOptions | undefined }>} */ ({
     format: ["webm", { option: true }],
     chunking: ["timeslice", { option: true }],
+    // Replay the chunks of a real recording instead of recording (see replay-recorder.js)
+    replay: [undefined, { option: true }],
   }),
 );
 
@@ -183,6 +187,7 @@ test("records chunks that are fixed, stored and playable on their own", async ({
   page,
   format,
   chunking,
+  replay,
 }, testInfo) => {
   /** @type {string[]} */
   const pageErrors = [];
@@ -209,8 +214,17 @@ test("records chunks that are fixed, stored and playable on their own", async ({
   const status = page.locator("#status");
   let userId = "";
 
+  // A replayed recording comes with its own interval between chunks
+  const interval = replay?.interval ?? chunkInterval;
+
   try {
-    await page.goto(`/?format=${format}&interval=${chunkInterval}&chunking=${chunking}`);
+    if (replay) {
+      const replayedChunks = await installReplayRecorder(page, replay);
+      // The recording is stopped after `minChunks` chunks, and gives one more
+      expect(replayedChunks, "chunks to replay").toBeGreaterThan(minChunks + 1);
+      testInfo.annotations.push({ type: "replay", description: replay.chunksDir });
+    }
+    await page.goto(`/?format=${format}&interval=${interval}&chunking=${chunking}`);
     await expect(html).toHaveAttribute("data-app-ready", "true");
     await expect(status).toBeEmpty();
     await expect(html).toHaveAttribute("data-format", format);
@@ -227,11 +241,11 @@ test("records chunks that are fixed, stored and playable on their own", async ({
     await expect(async () => {
       await expect(status).toBeEmpty(); // fail fast on errors
       expect(Number(await html.getAttribute("data-chunks-sent"))).toBeGreaterThanOrEqual(minChunks);
-    }).toPass({ timeout: chunkInterval * (minChunks + 10), intervals: [100] });
+    }).toPass({ timeout: interval * (minChunks + 10), intervals: [100] });
 
     // Stop in the middle of a chunk: a final chunk of only one or two codec
     // frames can't be decoded on its own by some browsers (not a fix issue).
-    await page.waitForTimeout(chunkInterval / 2);
+    await page.waitForTimeout(interval / 2);
     await page.getByRole("button", { name: "Stop" }).click();
     await expect(html).toHaveAttribute("data-recording-state", "stopped", { timeout: 15_000 });
     await expect(status).toBeEmpty();
@@ -266,7 +280,7 @@ test("records chunks that are fixed, stored and playable on their own", async ({
     );
     expect(fullRecording.error, "decoding the full recording").toBeUndefined();
     const fullDuration = /** @type {number} */ (fullRecording.duration);
-    expect(fullDuration).toBeGreaterThan((chunkInterval / 1000) * (minChunks - 1));
+    expect(fullDuration).toBeGreaterThan((interval / 1000) * (minChunks - 1));
 
     // Each fixed chunk has a valid structure and is playable on its own
     let fixedDuration = 0;
