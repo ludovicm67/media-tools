@@ -98,7 +98,7 @@ pnpm --filter @ludovicm67/media-tools-demo test
 pnpm --filter @ludovicm67/media-tools-demo test --project firefox-ogg # a single project
 ```
 
-Playwright's WebKit can only record (`MediaRecorder`) on macOS, so the `webkit-mp4` project only runs there (CI runs it on a macOS runner).
+Playwright's WebKit can only record (`MediaRecorder`) on macOS: the `webkit-mp4` project replays a real WebKit recording instead, so it runs everywhere (in CI, on Linux), and `webkit-mp4-recording` records with WebKit, only on macOS (in CI, every week and on demand, in the "WebKit recording" workflow).
 See the [demo README](./packages/media-tools-demo/README.md#tests) for the list of projects and options.
 
 ## Changesets and releases

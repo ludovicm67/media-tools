@@ -15,6 +15,8 @@
  *   file is one raw `dataavailable` chunk, exactly like Safari sends them to the demo:
  *   `chunk-00.mp4` is `ftyp moov moof mdat`, the next ones are `moof mdat`.
  *   The page is served from http://127.0.0.1 because `getUserMedia` requires a secure context.
+ *   The `webkit-mp4` e2e project of the demo replays these chunks (its `interval` must match the
+ *   500 ms timeslice).
  *
  * - `ffmpeg-sine.mp4`: a 3s 440Hz sine, fragmented like Safari does (`empty_moov`, `default_base_moof`,
  *   ~0.5s fragments), with additional `udta` (in `moov`) and a trailing `mfra` box.
